@@ -11,7 +11,7 @@ class SeatsioException(Exception):
     ``outcome_is_unknown()`` and ``is_safe_to_retry_with_same_key()`` say whether and how the request can be retried.
     """
 
-    def __init__(self, request, response=None, cause=None, route_honors_keys=False,
+    def __init__(self, request, response=None, cause=None, keys_honored=False,
                  earlier_attempt_may_have_run=False, retry_window_open=True):
         self.cause = cause
         self.errors = None
@@ -34,24 +34,28 @@ class SeatsioException(Exception):
             if response is None:
                 self._outcome_is_unknown = True
             else:
-                self.__describe_response(response, route_honors_keys, earlier_attempt_may_have_run, retry_window_open)
+                self.__describe_response(request, response, keys_honored, earlier_attempt_may_have_run,
+                                         retry_window_open)
         self.idempotencyKey = self.idempotency_key
         super(SeatsioException, self).__init__(self.message)
 
-    def __describe_response(self, response, route_honors_keys, earlier_attempt_may_have_run, retry_window_open):
+    def __describe_response(self, request, response, keys_honored, earlier_attempt_may_have_run, retry_window_open):
         error_response = ErrorResponse.parse_if_any(response)
+        messages = []
         if error_response is not None:
             self.errors = error_response.errors
             self.requestId = error_response.request_id
             messages = error_response.messages()
-            if messages:
-                self.message = ", ".join(messages) + "."
+        if messages:
+            self.message = ", ".join(messages) + "."
+        else:
+            self.message = self.__response_message(request, response)
         status = IdempotencyKeyStatus.of(response)
         self.idempotency_key_honored = None if status is None else status.key_honored
         self.replayed = status is IdempotencyKeyStatus.REPLAYED
         self._outcome_is_unknown = response.status_code >= 500 or is_idempotency_key_in_use(response) \
-            or earlier_attempt_may_have_run
-        key_honored = route_honors_keys if status is None else status.key_honored
+            or (earlier_attempt_may_have_run and not self.replayed)
+        key_honored = keys_honored if status is None else status.key_honored
         self._safe_to_retry_with_same_key = self._outcome_is_unknown \
             and self.idempotency_key is not None \
             and key_honored \
@@ -65,25 +69,32 @@ class SeatsioException(Exception):
         return f"Error while executing {http_method} {url}".strip()
 
     @staticmethod
-    def from_response(request, response, route_honors_keys=False, earlier_attempt_may_have_run=False,
+    def __response_message(request, response):
+        http_method = getattr(request, 'http_method', '')
+        url = getattr(request, 'url', '')
+        return f"{http_method} {url} resulted in a {response.status_code} {response.reason} response. " \
+               f"Body: {response.text}"
+
+    @staticmethod
+    def from_response(request, response, keys_honored=False, earlier_attempt_may_have_run=False,
                       retry_window_open=True):
         """
-        :param route_honors_keys: whether the last response of the same route said the server honors idempotency
-            keys for it. Used when this response doesn't say, e.g. a 502 from a proxy.
+        :param keys_honored: whether the server honors the idempotency key of this request, as far as the client
+            knows from earlier responses. Used when this response doesn't say, e.g. a 502 from a proxy.
         :param earlier_attempt_may_have_run: an earlier attempt with the same key lost its response or found the key
-            in use, so the outcome stays unknown whatever this response says
+            in use, so the outcome stays unknown, unless this response is a replay of the recorded outcome
         :param retry_window_open: False once the key may have expired on the server
         """
         if response.status_code == 429:
-            return RateLimitExceededException(request, response, route_honors_keys=route_honors_keys,
+            return RateLimitExceededException(request, response, keys_honored=keys_honored,
                                               earlier_attempt_may_have_run=earlier_attempt_may_have_run,
                                               retry_window_open=retry_window_open)
         elif SeatsioException.__is_best_available_objects_not_found(response):
-            return BestAvailableObjectsNotFoundException(request, response, route_honors_keys=route_honors_keys,
+            return BestAvailableObjectsNotFoundException(request, response, keys_honored=keys_honored,
                                                          earlier_attempt_may_have_run=earlier_attempt_may_have_run,
                                                          retry_window_open=retry_window_open)
         else:
-            return SeatsioException(request, response, route_honors_keys=route_honors_keys,
+            return SeatsioException(request, response, keys_honored=keys_honored,
                                     earlier_attempt_may_have_run=earlier_attempt_may_have_run,
                                     retry_window_open=retry_window_open)
 
@@ -103,9 +114,10 @@ class SeatsioException(Exception):
     def outcome_is_unknown(self):
         """
         True if the request may or may not have been executed: the response was lost after the request was sent, the
-        server answered with a 5xx, or the key was still in use after all retries (the first request may still
-        succeed). False for a request that never reached the server, and for every 4xx other than
-        IDEMPOTENCY_KEY_IN_USE.
+        server answered with a 5xx, the key was still in use after all retries (the first request may still
+        succeed), or an earlier attempt may have been executed and the final response is an error that doesn't say.
+        False for a request that never reached the server, for a replayed response, and for a 4xx of a request no
+        attempt of which may have run, other than IDEMPOTENCY_KEY_IN_USE.
         """
         return self._outcome_is_unknown
 
@@ -114,8 +126,8 @@ class SeatsioException(Exception):
         True if the same call, made again with this exception's idempotency_key (see Client.with_idempotency_key()),
         can't execute the request twice and may give a different result. That holds when the request never reached
         the server, or when its outcome is unknown and the server honors idempotency keys for it: known from the
-        response or, when the response was lost, from the last response of the same route. Retry promptly: the
-        server keeps a key for 10 minutes.
+        response or, when there's no response that says, from earlier responses. Retry promptly: the server keeps a
+        key for 10 minutes.
         """
         return self._safe_to_retry_with_same_key
 
@@ -127,15 +139,15 @@ class SeatsioException(Exception):
 
 class RateLimitExceededException(SeatsioException):
 
-    def __init__(self, request, response=None, cause=None, route_honors_keys=False,
+    def __init__(self, request, response=None, cause=None, keys_honored=False,
                  earlier_attempt_may_have_run=False, retry_window_open=True):
-        super(RateLimitExceededException, self).__init__(request, response, cause, route_honors_keys,
+        super(RateLimitExceededException, self).__init__(request, response, cause, keys_honored,
                                   earlier_attempt_may_have_run, retry_window_open)
 
 
 class BestAvailableObjectsNotFoundException(SeatsioException):
 
-    def __init__(self, request, response=None, cause=None, route_honors_keys=False,
+    def __init__(self, request, response=None, cause=None, keys_honored=False,
                  earlier_attempt_may_have_run=False, retry_window_open=True):
-        super(BestAvailableObjectsNotFoundException, self).__init__(request, response, cause, route_honors_keys,
+        super(BestAvailableObjectsNotFoundException, self).__init__(request, response, cause, keys_honored,
                                   earlier_attempt_may_have_run, retry_window_open)

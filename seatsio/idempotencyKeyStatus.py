@@ -18,7 +18,7 @@ class IdempotencyKeyStatus(Enum):
 
     def __init__(self, header_value, key_honored):
         self.header_value = header_value
-        # True if the route honors idempotency keys, so a retry with the same key can't execute the request twice
+        # True if the server honors idempotency keys, so a retry with the same key can't execute the request twice
         self.key_honored = key_honored
 
     @staticmethod

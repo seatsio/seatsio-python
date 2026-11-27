@@ -151,7 +151,8 @@ class IdempotencyKeyTest(unittest.TestCase):
         with self.assertRaises(SeatsioException) as context:
             self.client().url("/anything").post({})
 
-        assert_that(context.exception.message).is_equal_to("Error while executing POST " + self.server.url("/anything"))
+        assert_that(context.exception.message).is_equal_to(
+            "POST " + self.server.url("/anything") + " resulted in a 400 Status response. Body: " + body)
         assert_that(context.exception.requestId).is_none()
 
     def test_an_error_body_without_content_type_is_not_parsed(self):

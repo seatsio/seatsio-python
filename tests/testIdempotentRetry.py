@@ -65,7 +65,7 @@ class IdempotentRetryTest(unittest.TestCase):
 
     # guide test 4
     @parameterized.expand([("POST",), ("PUT",), ("DELETE",)])
-    def test_the_first_request_to_a_route_is_not_retried_after_a_lost_response(self, method):
+    def test_the_first_write_of_a_client_is_not_retried_after_a_lost_response(self, method):
         self.server.enqueue(LOST_RESPONSE, status(200))
 
         e = self.fails(lambda: self.send(self.client(), method))
@@ -89,23 +89,45 @@ class IdempotentRetryTest(unittest.TestCase):
             assert_that(uuid.UUID(late.sent_idempotency_keys()[0]).version).is_equal_to(4)
 
     # guide test 6
-    def test_routes_are_remembered_separately(self):
+    def test_what_one_write_learned_applies_to_all_writes(self):
         client = self.client()
-        self.server.enqueue(key_status(200, "executed"), LOST_RESPONSE)
+        self.server.enqueue(key_status(200, "executed"), LOST_RESPONSE, key_status(200, "replayed"))
 
         client.url("/a").post({})
-        self.fails(lambda: client.url("/b").post({}))
+        client.url("/b").delete({})
 
-        assert_that(self.server.request_count).is_equal_to(2)
+        assert_that(self.server.request_count).is_equal_to(3)
 
-    def test_methods_are_remembered_separately(self):
+    def test_ignored_on_one_route_stops_retries_on_all_routes(self):
+        client = self.client()
+        self.server.enqueue(key_status(200, "executed"), key_status(200, "ignored"), LOST_RESPONSE)
+
+        client.url("/a").post({})
+        client.url("/b").post({})
+        self.fails(lambda: client.url("/a").post({}))
+
+        assert_that(self.server.request_count).is_equal_to(3)
+
+    def test_a_put_is_not_retried_after_a_lost_response_even_when_the_server_honors_keys(self):
         client = self.client()
         self.server.enqueue(key_status(200, "executed"), LOST_RESPONSE)
 
         self.send(client, "POST")
-        self.fails(lambda: self.send(client, "DELETE"))
+        e = self.fails(lambda: self.send(client, "PUT"))
 
         assert_that(self.server.request_count).is_equal_to(2)
+        assert_that(e.outcome_is_unknown()).is_true()
+        assert_that(e.is_safe_to_retry_with_same_key()).is_false()
+
+    def test_a_put_5xx_is_not_safe_to_retry_even_when_the_server_honors_keys(self):
+        client = self.client()
+        self.server.enqueue(key_status(200, "executed"), error(502, "BAD_GATEWAY"))
+
+        self.send(client, "POST")
+        e = self.fails(lambda: self.send(client, "PUT"))
+
+        assert_that(e.outcome_is_unknown()).is_true()
+        assert_that(e.is_safe_to_retry_with_same_key()).is_false()
 
     # guide test 7
     @parameterized.expand([(200,), (400,), (500,)])
@@ -280,6 +302,28 @@ class IdempotentRetryTest(unittest.TestCase):
         assert_that(e.outcome_is_unknown()).is_false()
         assert_that(e.is_safe_to_retry_with_same_key()).is_false()
 
+    @parameterized.expand([(400,), (500,)])
+    def test_a_replayed_error_after_a_lost_response_has_a_known_outcome(self, code):
+        client = self.client()
+        self.server.enqueue(key_status(200, "executed"), LOST_RESPONSE,
+                            key_status(error(code, "SOME_ERROR"), "replayed"))
+
+        self.send(client, "POST")
+        e = self.fails(lambda: self.send(client, "POST"))
+
+        assert_that(self.server.request_count).is_equal_to(3)
+        assert_that(e.replayed).is_true()
+        assert_that(e.outcome_is_unknown()).is_equal_to(code >= 500)
+        assert_that(e.is_safe_to_retry_with_same_key()).is_false()
+
+    def test_a_replayed_error_after_key_in_use_has_a_known_outcome(self):
+        self.server.enqueue(key_status(error(409, "IDEMPOTENCY_KEY_IN_USE"), "in-use"),
+                            key_status(error(400, "SOME_ERROR"), "replayed"))
+
+        e = self.fails(lambda: self.send(self.client(), "POST"))
+
+        assert_that(e.outcome_is_unknown()).is_false()
+
     def test_an_error_without_a_status_says_nothing_about_the_key(self):
         self.server.enqueue(error(400, "SOME_ERROR"))
 
@@ -364,15 +408,25 @@ class IdempotentRetryTest(unittest.TestCase):
         assert_that(e.is_safe_to_retry_with_same_key()).is_true()
         assert_that(e.idempotency_key).is_not_none()
 
-    def test_a_get_that_was_never_sent_has_a_known_outcome(self):
+    def test_a_get_that_was_never_sent_is_retried_until_the_retries_run_out(self):
         url = self.server.url()
         self.server.close()
 
-        e = self.fails(lambda: HttpClient(url, "secretKey", None, 5, clock=self.clock).url("/").get())
+        e = self.fails(lambda: HttpClient(url, "secretKey", None, 2, clock=self.clock).url("/").get())
 
+        assert_that(self.clock.sleeps).is_equal_to(2)
         assert_that(e.outcome_is_unknown()).is_false()
         assert_that(e.is_safe_to_retry_with_same_key()).is_false()
-        assert_that(self.clock.sleeps).is_equal_to(0)
+
+    def test_a_get_that_was_never_sent_is_sent_again(self):
+        port = free_port()
+        with FakeServer() as late:
+            late.enqueue(json_reply(200, "{}"))
+            self.clock.on_sleep = lambda: late.start(port)
+
+            HttpClient("http://127.0.0.1:%d" % port, "secretKey", None, 5, clock=self.clock).url("/").get()
+
+            assert_that(late.request_count).is_equal_to(1)
 
     def test_a_get_with_a_lost_response_has_an_unknown_outcome(self):
         self.server.enqueue(LOST_RESPONSE)
@@ -400,12 +454,16 @@ class IdempotentRetryTest(unittest.TestCase):
 
     @parameterized.expand([
         ("connect timeout", requests.exceptions.ConnectTimeout(), Delivery.NEVER_SENT),
-        ("read timeout", requests.exceptions.ReadTimeout(), Delivery.RESPONSE_LOST),
-        ("truncated body", requests.exceptions.ChunkedEncodingError(), Delivery.RESPONSE_LOST),
-        ("ssl error after the handshake", requests.exceptions.SSLError(), Delivery.RESPONSE_LOST),
-        ("other connection error", requests.exceptions.ConnectionError(), Delivery.RESPONSE_LOST),
-        ("invalid url", requests.exceptions.InvalidURL(), Delivery.NOT_RETRYABLE),
-        ("not a requests error", ValueError(), Delivery.NOT_RETRYABLE),
+        ("read timeout", requests.exceptions.ReadTimeout(), Delivery.MAY_HAVE_BEEN_SENT),
+        ("truncated body", requests.exceptions.ChunkedEncodingError(), Delivery.MAY_HAVE_BEEN_SENT),
+        ("ssl error after the handshake", requests.exceptions.SSLError(), Delivery.MAY_HAVE_BEEN_SENT),
+        ("other connection error", requests.exceptions.ConnectionError(), Delivery.MAY_HAVE_BEEN_SENT),
+        ("too many redirects", requests.exceptions.TooManyRedirects(), Delivery.MAY_HAVE_BEEN_SENT),
+        ("not a requests error", ValueError(), Delivery.MAY_HAVE_BEEN_SENT),
+        ("invalid url", requests.exceptions.InvalidURL(), Delivery.INVALID),
+        ("missing schema", requests.exceptions.MissingSchema(), Delivery.INVALID),
+        ("invalid schema", requests.exceptions.InvalidSchema(), Delivery.INVALID),
+        ("invalid header", requests.exceptions.InvalidHeader(), Delivery.INVALID),
     ])
     def test_failures_are_classified(self, _, cause, delivery):
         assert_that(Delivery.of(cause)).is_equal_to(delivery)
@@ -422,7 +480,7 @@ class IdempotentRetryTest(unittest.TestCase):
         assert_that(e.is_safe_to_retry_with_same_key()).is_true()
 
     # guide test 17
-    def test_a_request_that_was_never_sent_is_not_retried_once_the_key_may_have_expired(self):
+    def test_a_retry_after_a_429_is_cut_off_by_the_never_sent_window_not_by_the_key_window(self):
         self.server.enqueue(error(429, "RATE_LIMIT_EXCEEDED"))
 
         def on_sleep():
@@ -435,21 +493,24 @@ class IdempotentRetryTest(unittest.TestCase):
 
         assert_that(self.server.request_count).is_equal_to(1)
         assert_that(self.clock.sleeps).is_equal_to(1)
-        assert_that(isinstance(e, RateLimitExceededException)).is_true()
+        assert_that(e.cause).is_not_none()
         assert_that(e.outcome_is_unknown()).is_false()
+        assert_that(e.is_safe_to_retry_with_same_key()).is_true()
 
     def test_an_oversleep_ends_the_retries_even_when_the_delay_itself_was_short(self):
-        self.server.enqueue(LOST_RESPONSE, key_status(200, "executed"))
-        self.server.enqueue(key_status(200, "executed"))
+        client = self.client()
+        self.server.enqueue(key_status(200, "executed"), LOST_RESPONSE, key_status(200, "replayed"))
+        self.send(client, "POST")
 
         def on_sleep():
             self.clock.current += 11 * 60
 
         self.clock.on_sleep = on_sleep
 
-        e = self.fails(lambda: self.send(self.client(), "POST"))
+        e = self.fails(lambda: self.send(client, "POST"))
 
-        assert_that(self.server.request_count).is_equal_to(1)
+        assert_that(self.clock.sleeps).is_equal_to(1)
+        assert_that(self.server.request_count).is_equal_to(2)
         assert_that(e.outcome_is_unknown()).is_true()
         assert_that(e.is_safe_to_retry_with_same_key()).is_false()
 
@@ -466,18 +527,20 @@ class IdempotentRetryTest(unittest.TestCase):
         assert_that(e.outcome_is_unknown()).is_true()
         assert_that(e.is_safe_to_retry_with_same_key()).is_true()
 
-    def test_a_request_that_was_never_sent_is_retried_whatever_the_time_if_no_attempt_was_sent(self):
+    @parameterized.expand([("POST",), ("GET",)])
+    def test_retries_of_requests_that_were_never_sent_stop_after_a_short_window(self, method):
         url = self.server.url()
         self.server.close()
 
         def on_sleep():
-            self.clock.current += 10 * 60
+            self.clock.current += 10
 
         self.clock.on_sleep = on_sleep
 
-        self.fails(lambda: HttpClient(url, "secretKey", None, 3, clock=self.clock).url("/").post({}))
+        e = self.fails(lambda: self.send(HttpClient(url, "secretKey", None, 20, clock=self.clock), method))
 
         assert_that(self.clock.sleeps).is_equal_to(3)
+        assert_that(e.outcome_is_unknown()).is_false()
 
     def test_lost_responses_are_not_retried_once_the_key_may_have_expired(self):
         client = self.client()
@@ -496,8 +559,10 @@ class IdempotentRetryTest(unittest.TestCase):
         assert_that(e.outcome_is_unknown()).is_true()
         assert_that(e.is_safe_to_retry_with_same_key()).is_false()
 
-    def test_retries_on_429_stop_once_the_key_may_have_expired(self):
-        self.server.enqueue_times(2, error(429, "RATE_LIMIT_EXCEEDED"))
+    def test_a_429_only_write_keeps_retrying_past_the_retry_window(self):
+        self.server.enqueue_times(3, error(429, "RATE_LIMIT_EXCEEDED"))
+        client = self.client()
+        client.max_retries = 2
 
         def on_sleep():
             self.clock.current += 6 * 60
@@ -505,9 +570,27 @@ class IdempotentRetryTest(unittest.TestCase):
         self.clock.on_sleep = on_sleep
 
         with self.assertRaises(RateLimitExceededException):
-            self.send(self.client(), "POST")
+            self.send(client, "POST")
 
-        assert_that(self.server.request_count).is_equal_to(1)
+        assert_that(self.server.request_count).is_equal_to(3)
+
+    def test_retries_on_429_after_a_lost_response_stop_once_the_key_may_have_expired(self):
+        client = self.client()
+        self.server.enqueue(key_status(200, "executed"), LOST_RESPONSE)
+        self.server.enqueue_times(2, error(429, "RATE_LIMIT_EXCEEDED"))
+        self.send(client, "POST")
+
+        def on_sleep():
+            self.clock.current += 4 * 60
+
+        self.clock.on_sleep = on_sleep
+
+        e = self.fails(lambda: self.send(client, "POST"))
+
+        assert_that(self.server.request_count).is_equal_to(1 + 2)
+        assert_that(isinstance(e, RateLimitExceededException)).is_true()
+        assert_that(e.outcome_is_unknown()).is_true()
+        assert_that(e.is_safe_to_retry_with_same_key()).is_false()
 
     def test_gets_are_not_retried_after_a_lost_response(self):
         self.server.enqueue(LOST_RESPONSE, status(200))
@@ -527,9 +610,23 @@ class IdempotentRetryTest(unittest.TestCase):
         assert_that(self.server.sent_idempotency_keys()).is_equal_to([None, None])
 
     def test_request_construction_errors_are_not_retried(self):
-        self.fails(lambda: HttpClient("unknownProtocol://", "secretKey", None, 5, clock=self.clock).url("/x").post({}))
+        e = self.fails(lambda: HttpClient("unknownProtocol://", "secretKey", None, 5, clock=self.clock).url("/x").post({}))
 
         assert_that(self.clock.sleeps).is_equal_to(0)
+        assert_that(e.outcome_is_unknown()).is_false()
+        assert_that(e.is_safe_to_retry_with_same_key()).is_false()
+
+    def test_a_body_that_cant_be_encoded_has_a_known_outcome(self):
+        class Unencodable:
+            @property
+            def __dict__(self):
+                raise TypeError("can't encode")
+
+        e = self.fails(lambda: self.client().url("/").post(Unencodable()))
+
+        assert_that(self.server.request_count).is_equal_to(0)
+        assert_that(e.outcome_is_unknown()).is_false()
+        assert_that(e.is_safe_to_retry_with_same_key()).is_false()
 
     def test_writes_are_retried_on_429_with_the_same_key(self):
         self.server.enqueue(error(429, "RATE_LIMIT_EXCEEDED"), status(200))

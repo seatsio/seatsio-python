@@ -1,5 +1,4 @@
 import re
-import threading
 import time
 import uuid
 from enum import Enum
@@ -20,6 +19,10 @@ SAFE_METHODS = frozenset(["GET", "HEAD", "OPTIONS", "TRACE"])
 # The server keeps an Idempotency-Key for 10 minutes. Once an attempt of a write may have reached the server, every
 # retry must start well within that time, otherwise the key may have expired and the retry runs as a new request.
 RETRY_WINDOW_SECONDS = 5 * 60
+
+# A request that never reached the server can't have run, so retrying it is always safe, but the caller shouldn't be
+# kept waiting for long on a server that can't be reached.
+NEVER_SENT_RETRY_WINDOW_SECONDS = 30
 
 
 class SystemClock:
@@ -76,20 +79,21 @@ class HttpClient:
             query_params = {}
         return ApiResource(self, relative_url, query_params, **path_params)
 
-    def execute(self, http_method, url, route_template, body_object=None):
+    def execute(self, http_method, url, body_object=None):
         """
-        Sends one request, and retries it as long as that's safe: on a 429, on a 409 IDEMPOTENCY_KEY_IN_USE, when a
-        write never reached the server, and when the response of a write was lost on a route that honors
+        Sends one request, and retries it as long as that's safe: on a 429, on a 409 IDEMPOTENCY_KEY_IN_USE, when the
+        request never reached the server, and when the response of a write was lost while the server honors
         idempotency keys. Every retry sends the same request, with the same Idempotency-Key.
         """
         if http_method in SAFE_METHODS:
             call = _Read(_Request(http_method, url, None))
         else:
             idempotency_key = self.idempotency_key or str(uuid.uuid4())
-            call = _Write(_Request(http_method, url, idempotency_key), self._state, http_method + " " + route_template)
+            call = _Write(_Request(http_method, url, idempotency_key), self._state)
         headers = self.__headers(call.request)
         data = call.encode(body_object)
 
+        start = self._state.clock.now()
         retry_count = 0
         while True:
             try:
@@ -97,12 +101,13 @@ class HttpClient:
                                             timeout=self.timeout)
             except Exception as cause:
                 delivery = Delivery.of(cause)
-                if call.failed(delivery) and self.__wait_before_retry(retry_count, call):
+                deadline = start + NEVER_SENT_RETRY_WINDOW_SECONDS if delivery == Delivery.NEVER_SENT else None
+                if call.failed(delivery) and self.__wait_before_retry(retry_count, call, deadline):
                     retry_count += 1
                     continue
                 raise call.connection_failure(cause, delivery) from cause
             call.answered(response)
-            if is_retryable(response) and self.__wait_before_retry(retry_count, call):
+            if is_retryable(response) and self.__wait_before_retry(retry_count, call, None):
                 retry_count += 1
                 continue
             if response.status_code >= 400:
@@ -118,12 +123,14 @@ class HttpClient:
             headers[IDEMPOTENCY_KEY_HEADER] = request.idempotency_key
         return headers
 
-    def __wait_before_retry(self, retry_count, call):
-        # max_retries is the hard limit, whatever the reason for the retry. The retry window can only refuse more.
+    def __wait_before_retry(self, retry_count, call, deadline):
+        # max_retries is the hard limit, whatever the reason for the retry. The retry windows can only refuse more.
         if retry_count >= self._state.max_retries:
             return False
         delay = (2 ** (retry_count + 2)) / 10.0
         if not call.may_retry_after(delay):
+            return False
+        if deadline is not None and self._state.clock.now() + delay > deadline:
             return False
         # A KeyboardInterrupt (or any other exception) raised while sleeping ends the call: no further attempt
         self._state.clock.sleep(delay)
@@ -134,7 +141,6 @@ class HttpClient:
 class ApiResource:
     def __init__(self, http_client, relative_url, query_params, **path_params):
         self.http_client = http_client
-        self.relative_url = relative_url
         self.url = self.__create_full_url(http_client.base_url, relative_url, query_params, **path_params)
 
     @staticmethod
@@ -168,7 +174,7 @@ class ApiResource:
         return self.__execute("PUT", body)
 
     def __execute(self, http_method, body=None):
-        return self.http_client.execute(http_method, self.url, self.relative_url, body)
+        return self.http_client.execute(http_method, self.url, body)
 
 
 class _Request:
@@ -193,24 +199,31 @@ class Delivery(Enum):
 
     # Connection refused, connect timeout, DNS failure, TLS handshake failure: no byte of the request was sent.
     NEVER_SENT = 1
-    # The request may have reached the server and run: read timeout, connection reset or closed, truncated response.
-    RESPONSE_LOST = 2
-    # Not a network failure (an invalid URL, a body that can't be encoded). Retrying gives the same result.
-    NOT_RETRYABLE = 3
+    # Anything else: the request may have reached the server and run (a read timeout, a connection reset, a
+    # truncated response, or a failure this client doesn't know).
+    MAY_HAVE_BEEN_SENT = 2
+    # The request couldn't be built (an invalid URL or header, a body that can't be encoded), so it was never sent,
+    # and a retry would fail the same way.
+    INVALID = 3
 
     @staticmethod
     def of(cause):
+        if isinstance(cause, _INVALID_REQUEST_ERRORS):
+            return Delivery.INVALID
         if isinstance(cause, requests.exceptions.ConnectTimeout):
             return Delivery.NEVER_SENT
         if isinstance(cause, requests.exceptions.SSLError):
-            return Delivery.NEVER_SENT if _failed_during_tls_handshake(cause) else Delivery.RESPONSE_LOST
+            return Delivery.NEVER_SENT if _failed_during_tls_handshake(cause) else Delivery.MAY_HAVE_BEEN_SENT
         if isinstance(cause, requests.exceptions.ConnectionError):
             # Connection refused and DNS failures (urllib3's NameResolutionError is a NewConnectionError)
-            return Delivery.NEVER_SENT if _caused_by(cause, NewConnectionError) else Delivery.RESPONSE_LOST
-        if isinstance(cause, (requests.exceptions.Timeout, requests.exceptions.ChunkedEncodingError,
-                              requests.exceptions.ContentDecodingError)):
-            return Delivery.RESPONSE_LOST
-        return Delivery.NOT_RETRYABLE
+            return Delivery.NEVER_SENT if _caused_by(cause, NewConnectionError) else Delivery.MAY_HAVE_BEEN_SENT
+        return Delivery.MAY_HAVE_BEEN_SENT
+
+
+# Raised by requests while it prepares the request, before it opens a connection
+_INVALID_REQUEST_ERRORS = (requests.exceptions.URLRequired, requests.exceptions.MissingSchema,
+                           requests.exceptions.InvalidSchema, requests.exceptions.InvalidURL,
+                           requests.exceptions.InvalidHeader)
 
 
 def _causes(error):
@@ -267,7 +280,7 @@ class _Read:
 
     @staticmethod
     def failed(delivery):
-        return False
+        return delivery == Delivery.NEVER_SENT
 
     @staticmethod
     def may_retry_after(delay):
@@ -278,7 +291,8 @@ class _Read:
 
     def connection_failure(self, cause, delivery):
         return SeatsioException.from_connection_failure(
-            self.request, cause, outcome_is_unknown=delivery != Delivery.NEVER_SENT, safe_to_retry_with_same_key=False)
+            self.request, cause, outcome_is_unknown=delivery == Delivery.MAY_HAVE_BEEN_SENT,
+            safe_to_retry_with_same_key=False)
 
 
 class _Write:
@@ -286,28 +300,24 @@ class _Write:
     The attempts of one POST, PUT or DELETE request, all sent with the same Idempotency-Key.
     """
 
-    def __init__(self, request, state, route):
+    def __init__(self, request, state):
         self.request = request
         self.state = state
-        self.route = route
         self.start = state.clock.now()
-        # Any response came back, or a response was lost: from then on, retries must start within the retry window
-        self.may_have_reached_the_server = False
-        # A response was lost, or the key was in use: a later failure that never reached the server has an
-        # unknown outcome all the same
+        # A response was lost, or the key was in use: from then on, retries must start within the retry window, and
+        # the outcome stays unknown whatever a later attempt gives, unless it is a replay
         self.may_have_run = False
 
     def encode(self, body_object):
         try:
             return jsonpickle.encode(body_object, unpicklable=False)
         except Exception as cause:
-            raise self.connection_failure(cause, Delivery.NOT_RETRYABLE) from cause
+            raise self.connection_failure(cause, Delivery.INVALID) from cause
 
     def answered(self, response):
-        self.may_have_reached_the_server = True
         if is_idempotency_key_in_use(response):
             self.may_have_run = True
-        self.state.remember(self.route, IdempotencyKeyStatus.of(response))
+        self.state.remember(IdempotencyKeyStatus.of(response))
 
     def failed(self, delivery):
         """
@@ -315,53 +325,53 @@ class _Write:
         """
         if delivery == Delivery.NEVER_SENT:
             return True
-        self.may_have_reached_the_server = True
+        if delivery == Delivery.INVALID:
+            return False
         self.may_have_run = True
-        return delivery == Delivery.RESPONSE_LOST and self.route_honors_keys()
+        return self.keys_honored()
 
     def may_retry_after(self, delay):
-        return not self.may_have_reached_the_server or self.__starts_within_retry_window(delay)
+        return not self.may_have_run or self.__starts_within_retry_window(delay)
 
     def __starts_within_retry_window(self, delay):
         return self.state.clock.now() + delay - self.start <= RETRY_WINDOW_SECONDS
 
-    def route_honors_keys(self):
-        return self.state.honors_keys(self.route)
+    def keys_honored(self):
+        # The server ignores the Idempotency-Key of a PUT, whatever it does for other writes
+        return self.request.http_method != "PUT" and self.state.honors_keys()
 
     def response_failure(self, response):
         return SeatsioException.from_response(
-            self.request, response, route_honors_keys=self.route_honors_keys(),
+            self.request, response, keys_honored=self.keys_honored(),
             earlier_attempt_may_have_run=self.may_have_run,
             retry_window_open=self.__starts_within_retry_window(0))
 
     def connection_failure(self, cause, delivery):
-        if delivery == Delivery.NOT_RETRYABLE:
-            self.may_have_run = True
-        safe_to_retry_with_same_key = not self.may_have_run \
-            or (self.route_honors_keys() and self.__starts_within_retry_window(0))
+        if delivery == Delivery.INVALID:
+            safe_to_retry_with_same_key = False
+        else:
+            safe_to_retry_with_same_key = not self.may_have_run \
+                or (self.keys_honored() and self.__starts_within_retry_window(0))
         return SeatsioException.from_connection_failure(self.request, cause, self.may_have_run,
                                                         safe_to_retry_with_same_key)
 
 
 class _SharedState:
     """
-    Shared by an HttpClient and the copies made with with_idempotency_key(): they use the same secret key, so the
-    same company, and the server honors keys for the same routes.
+    Shared by an HttpClient and the copies made from it: they use the same secret key, so the same company, and
+    whether the server honors idempotency keys is a setting of the company.
     """
 
     def __init__(self, max_retries, clock):
         self.max_retries = max_retries
         self.clock = clock
-        self._lock = threading.Lock()
-        # Per "METHOD path template": whether the last response with a known Idempotency-Key-Status said the route
-        # honors idempotency keys. No entry means unknown.
-        self._routes_honoring_keys = {}
+        # Whether the last response with a known Idempotency-Key-Status said the server honors idempotency keys.
+        # None means unknown.
+        self._keys_honored = None
 
-    def remember(self, route, status):
+    def remember(self, status):
         if status is not None:
-            with self._lock:
-                self._routes_honoring_keys[route] = status.key_honored
+            self._keys_honored = status.key_honored
 
-    def honors_keys(self, route):
-        with self._lock:
-            return self._routes_honoring_keys.get(route) is True
+    def honors_keys(self):
+        return self._keys_honored is True
