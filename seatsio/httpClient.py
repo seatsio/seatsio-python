@@ -82,14 +82,13 @@ class HttpClient:
         write never reached the server, and when the response of a write was lost on a route that honors
         idempotency keys. Every retry sends the same request, with the same Idempotency-Key.
         """
-        write = None if http_method in SAFE_METHODS \
-            else _Write(self._state, http_method + " " + route_template, self.idempotency_key or str(uuid.uuid4()))
-        request = _Request(http_method, url, write.idempotency_key if write else None)
-        headers = self.__headers(request)
-        try:
-            data = None if write is None else jsonpickle.encode(body_object, unpicklable=False)
-        except Exception as cause:
-            raise write.connection_failure(request, cause, Delivery.NOT_RETRYABLE) from cause
+        if http_method in SAFE_METHODS:
+            call = _Read(_Request(http_method, url, None))
+        else:
+            idempotency_key = self.idempotency_key or str(uuid.uuid4())
+            call = _Write(_Request(http_method, url, idempotency_key), self._state, http_method + " " + route_template)
+        headers = self.__headers(call.request)
+        data = call.encode(body_object)
 
         retry_count = 0
         while True:
@@ -98,23 +97,16 @@ class HttpClient:
                                             timeout=self.timeout)
             except Exception as cause:
                 delivery = Delivery.of(cause)
-                if write is None:
-                    raise SeatsioException.from_connection_failure(
-                        request, cause, outcome_is_unknown=delivery != Delivery.NEVER_SENT,
-                        safe_to_retry_with_same_key=False) from cause
-                if write.failed(delivery) and self.__wait_before_retry(retry_count, write):
+                if call.failed(delivery) and self.__wait_before_retry(retry_count, call):
                     retry_count += 1
                     continue
-                raise write.connection_failure(request, cause, delivery) from cause
-            if write is not None:
-                write.answered(response)
-            if is_retryable(response) and self.__wait_before_retry(retry_count, write):
+                raise call.connection_failure(cause, delivery) from cause
+            call.answered(response)
+            if is_retryable(response) and self.__wait_before_retry(retry_count, call):
                 retry_count += 1
                 continue
             if response.status_code >= 400:
-                if write is None:
-                    raise SeatsioException.from_response(request, response)
-                raise write.response_failure(request, response)
+                raise call.response_failure(response)
             return response
 
     def __headers(self, request):
@@ -126,17 +118,17 @@ class HttpClient:
             headers[IDEMPOTENCY_KEY_HEADER] = request.idempotency_key
         return headers
 
-    def __wait_before_retry(self, retry_count, write):
+    def __wait_before_retry(self, retry_count, call):
         # max_retries is the hard limit, whatever the reason for the retry. The retry window can only refuse more.
         if retry_count >= self._state.max_retries:
             return False
         delay = (2 ** (retry_count + 2)) / 10.0
-        if write is not None and not write.may_retry_after(delay):
+        if not call.may_retry_after(delay):
             return False
         # A KeyboardInterrupt (or any other exception) raised while sleeping ends the call: no further attempt
         self._state.clock.sleep(delay)
         # The sleep may have lasted far longer than asked (a suspended process): check the window again
-        return write is None or write.may_retry_after(0)
+        return call.may_retry_after(0)
 
 
 class ApiResource:
@@ -258,21 +250,58 @@ def _failed_during_tls_handshake(error):
     return False
 
 
+class _Read:
+    """
+    The attempts of one GET, HEAD, OPTIONS or TRACE request.
+    """
+
+    def __init__(self, request):
+        self.request = request
+
+    @staticmethod
+    def encode(body_object):
+        return None
+
+    def answered(self, response):
+        pass
+
+    @staticmethod
+    def failed(delivery):
+        return False
+
+    @staticmethod
+    def may_retry_after(delay):
+        return True
+
+    def response_failure(self, response):
+        return SeatsioException.from_response(self.request, response)
+
+    def connection_failure(self, cause, delivery):
+        return SeatsioException.from_connection_failure(
+            self.request, cause, outcome_is_unknown=delivery != Delivery.NEVER_SENT, safe_to_retry_with_same_key=False)
+
+
 class _Write:
     """
     The attempts of one POST, PUT or DELETE request, all sent with the same Idempotency-Key.
     """
 
-    def __init__(self, state, route, idempotency_key):
+    def __init__(self, request, state, route):
+        self.request = request
         self.state = state
         self.route = route
-        self.idempotency_key = idempotency_key
         self.start = state.clock.now()
         # Any response came back, or a response was lost: from then on, retries must start within the retry window
         self.may_have_reached_the_server = False
         # A response was lost, or the key was in use: a later failure that never reached the server has an
         # unknown outcome all the same
         self.may_have_run = False
+
+    def encode(self, body_object):
+        try:
+            return jsonpickle.encode(body_object, unpicklable=False)
+        except Exception as cause:
+            raise self.connection_failure(cause, Delivery.NOT_RETRYABLE) from cause
 
     def answered(self, response):
         self.may_have_reached_the_server = True
@@ -299,18 +328,19 @@ class _Write:
     def route_honors_keys(self):
         return self.state.honors_keys(self.route)
 
-    def response_failure(self, request, response):
+    def response_failure(self, response):
         return SeatsioException.from_response(
-            request, response, route_honors_keys=self.route_honors_keys(),
+            self.request, response, route_honors_keys=self.route_honors_keys(),
             earlier_attempt_may_have_run=self.may_have_run,
             retry_window_open=self.__starts_within_retry_window(0))
 
-    def connection_failure(self, request, cause, delivery):
+    def connection_failure(self, cause, delivery):
         if delivery == Delivery.NOT_RETRYABLE:
             self.may_have_run = True
         safe_to_retry_with_same_key = not self.may_have_run \
             or (self.route_honors_keys() and self.__starts_within_retry_window(0))
-        return SeatsioException.from_connection_failure(request, cause, self.may_have_run, safe_to_retry_with_same_key)
+        return SeatsioException.from_connection_failure(self.request, cause, self.may_have_run,
+                                                        safe_to_retry_with_same_key)
 
 
 class _SharedState:
