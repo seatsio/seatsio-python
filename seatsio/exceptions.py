@@ -26,17 +26,12 @@ class SeatsioException(Exception):
         self._outcome_is_unknown = False
         self._safe_to_retry_with_same_key = False
 
-        if isinstance(request, str):
-            self.message = request
+        self.idempotency_key = getattr(request, 'idempotency_key', None)
+        self.message = self.__generic_message(request)
+        if response is None:
+            self._outcome_is_unknown = True
         else:
-            self.idempotency_key = getattr(request, 'idempotency_key', None)
-            self.message = self.__generic_message(request)
-            if response is None:
-                self._outcome_is_unknown = True
-            else:
-                self.__describe_response(request, response, keys_honored, earlier_attempt_may_have_run,
-                                         retry_window_open)
-        self.idempotencyKey = self.idempotency_key
+            self.__describe_response(request, response, keys_honored, earlier_attempt_may_have_run, retry_window_open)
         super(SeatsioException, self).__init__(self.message)
 
     def __describe_response(self, request, response, keys_honored, earlier_attempt_may_have_run, retry_window_open):
@@ -138,16 +133,8 @@ class SeatsioException(Exception):
 
 
 class RateLimitExceededException(SeatsioException):
-
-    def __init__(self, request, response=None, cause=None, keys_honored=False,
-                 earlier_attempt_may_have_run=False, retry_window_open=True):
-        super(RateLimitExceededException, self).__init__(request, response, cause, keys_honored,
-                                  earlier_attempt_may_have_run, retry_window_open)
+    pass
 
 
 class BestAvailableObjectsNotFoundException(SeatsioException):
-
-    def __init__(self, request, response=None, cause=None, keys_honored=False,
-                 earlier_attempt_may_have_run=False, retry_window_open=True):
-        super(BestAvailableObjectsNotFoundException, self).__init__(request, response, cause, keys_honored,
-                                  earlier_attempt_may_have_run, retry_window_open)
+    pass

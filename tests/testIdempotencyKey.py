@@ -51,7 +51,6 @@ class IdempotencyKeyTest(unittest.TestCase):
             self.client().url("/anything").post({})
 
         assert_that(context.exception.idempotency_key).is_equal_to(self.server.sent_idempotency_keys()[0])
-        assert_that(context.exception.idempotencyKey).is_equal_to(self.server.sent_idempotency_keys()[0])
 
     def test_connection_failures_expose_their_idempotency_key(self):
         url = self.server.url()
@@ -61,7 +60,6 @@ class IdempotencyKeyTest(unittest.TestCase):
             HttpClient(url, "secretKey", None, 0, clock=self.clock).url("/anything").post({})
 
         assert_that(uuid.UUID(context.exception.idempotency_key).version).is_equal_to(4)
-        assert_that(context.exception.idempotencyKey).is_equal_to(context.exception.idempotency_key)
 
     def test_rejects_idempotency_keys_that_are_not_v4_uuids(self):
         for key in ["", "not-a-uuid", str(uuid.uuid1()), " " + str(uuid.uuid4()), uuid.uuid4(), None]:
@@ -69,6 +67,24 @@ class IdempotencyKeyTest(unittest.TestCase):
                 self.client().with_idempotency_key(key)
             with self.assertRaises(ValueError):
                 Client(Region(self.server.url()), "secretKey").with_idempotency_key(key)
+
+    @parameterized.expand([("0",), ("7",), ("c",), ("f",)])
+    def test_rejects_v4_uuids_of_another_variant(self, variant):
+        key = str(uuid.uuid4())
+        key = key[:19] + variant + key[20:]
+
+        with self.assertRaises(ValueError):
+            self.client().with_idempotency_key(key)
+
+    @parameterized.expand([("8",), ("9",), ("a",), ("b",)])
+    def test_accepts_v4_uuids_of_the_rfc_variant(self, variant):
+        key = str(uuid.uuid4())
+        key = key[:19] + variant + key[20:]
+        self.server.enqueue(status(200))
+
+        self.client().with_idempotency_key(key).url("/anything").post({})
+
+        assert_that(self.server.sent_idempotency_keys()).is_equal_to([key])
 
     def test_accepts_uppercase_v4_uuids(self):
         key = str(uuid.uuid4()).upper()

@@ -14,7 +14,6 @@ class Reply:
         return Reply(self.status, {**self.headers, name: value}, self.body)
 
 
-# The client sends the request, then the connection closes before the response starts.
 LOST_RESPONSE = object()
 
 
@@ -128,7 +127,6 @@ class FakeServer:
         connection.settimeout(5)
         data = connection.recv(65536)
         if data.startswith(b"\x16"):
-            # a TLS handshake: answer in plain HTTP, which fails the handshake
             connection.sendall(b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
             return
         while b"\r\n\r\n" not in data:
