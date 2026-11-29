@@ -24,7 +24,7 @@ class IdempotentRetryTest(unittest.TestCase):
         self.server.close()
 
     @parameterized.expand([("POST",), ("DELETE",)])
-    def test_a_lost_response_is_retried_with_the_same_key_on_a_route_that_honors_keys(self, method):
+    def test_a_lost_response_is_retried_with_the_same_key_when_the_server_honors_keys(self, method):
         client = self.client()
         self.server.enqueue(key_status(200, "executed"), LOST_RESPONSE,
                             key_status(json_reply(200, '{"replayed": true}'), "replayed"))
@@ -39,7 +39,7 @@ class IdempotentRetryTest(unittest.TestCase):
         assert_that(keys[2]).is_equal_to(keys[1])
         assert_that(keys[1]).is_not_equal_to(keys[0])
 
-    def test_a_lost_response_is_not_retried_on_a_route_that_ignores_keys(self):
+    def test_a_lost_response_is_not_retried_when_the_server_ignores_keys(self):
         client = self.client()
         self.server.enqueue(key_status(200, "ignored"), LOST_RESPONSE)
 
@@ -51,7 +51,7 @@ class IdempotentRetryTest(unittest.TestCase):
         assert_that(e.is_safe_to_retry_with_same_key()).is_false()
         assert_that(e.idempotency_key).is_equal_to(self.server.sent_idempotency_keys()[1])
 
-    def test_a_lost_response_is_not_retried_on_a_route_that_never_sent_a_status(self):
+    def test_a_lost_response_is_not_retried_when_the_server_never_sent_a_status(self):
         client = self.client()
         self.server.enqueue(status(200), LOST_RESPONSE)
 
@@ -124,7 +124,7 @@ class IdempotentRetryTest(unittest.TestCase):
         assert_that(e.is_safe_to_retry_with_same_key()).is_false()
 
     @parameterized.expand([(200,), (400,), (500,)])
-    def test_the_latest_known_status_of_a_route_wins(self, ignored_status):
+    def test_the_latest_known_status_wins(self, ignored_status):
         client = self.client()
         self.server.enqueue(key_status(200, "executed"), key_status(ignored_status, "ignored"), LOST_RESPONSE)
 
@@ -150,15 +150,6 @@ class IdempotentRetryTest(unittest.TestCase):
         self.send(client, "POST")
 
         assert_that(self.server.request_count).is_equal_to(4)
-
-    def test_concrete_paths_of_the_same_template_share_the_memory(self):
-        client = self.client()
-        self.server.enqueue(key_status(200, "executed"), LOST_RESPONSE, key_status(200, "replayed"))
-
-        client.url(BOOK, key="event1").post({})
-        client.url(BOOK, key="event2").post({})
-
-        assert_that(self.server.request_count).is_equal_to(3)
 
     def test_copies_with_a_key_share_the_memory(self):
         client = self.client()
@@ -224,7 +215,7 @@ class IdempotentRetryTest(unittest.TestCase):
 
         assert_that(self.server.request_count).is_equal_to(4)
 
-    def test_an_unknown_status_does_not_mark_a_route_as_honoring_keys(self):
+    def test_an_unknown_status_does_not_mark_the_server_as_honoring_keys(self):
         client = self.client()
         self.server.enqueue(key_status(200, "maybe"), LOST_RESPONSE)
 
@@ -242,7 +233,7 @@ class IdempotentRetryTest(unittest.TestCase):
 
         assert_that(self.server.request_count).is_equal_to(3)
 
-    def test_in_use_marks_a_route_as_honoring_keys(self):
+    def test_in_use_marks_the_server_as_honoring_keys(self):
         client = self.client()
         self.server.enqueue(key_status(error(409, "IDEMPOTENCY_KEY_IN_USE"), "in-use"), LOST_RESPONSE,
                             key_status(200, "replayed"))
@@ -256,7 +247,7 @@ class IdempotentRetryTest(unittest.TestCase):
         assert_that(e.idempotency_key_honored).is_true()
         assert_that(e.replayed).is_false()
 
-    def test_reused_marks_a_route_as_honoring_keys(self):
+    def test_reused_marks_the_server_as_honoring_keys(self):
         client = self.client()
         self.server.enqueue(key_status(error(422, "IDEMPOTENCY_KEY_REUSED"), "reused"), LOST_RESPONSE,
                             key_status(200, "replayed"))
@@ -270,7 +261,7 @@ class IdempotentRetryTest(unittest.TestCase):
         assert_that(e.outcome_is_unknown()).is_false()
         assert_that(e.is_safe_to_retry_with_same_key()).is_false()
 
-    def test_replayed_marks_a_route_as_honoring_keys(self):
+    def test_replayed_marks_the_server_as_honoring_keys(self):
         client = self.client()
         self.server.enqueue(key_status(200, "replayed"), LOST_RESPONSE, key_status(200, "replayed"))
 
@@ -290,7 +281,7 @@ class IdempotentRetryTest(unittest.TestCase):
         assert_that(e.is_safe_to_retry_with_same_key()).is_false()
 
     @parameterized.expand([(400,), (500,)])
-    def test_a_replayed_error_after_a_lost_response_has_a_known_outcome(self, code):
+    def test_only_a_replayed_4xx_after_a_lost_response_has_a_known_outcome(self, code):
         client = self.client()
         self.server.enqueue(key_status(200, "executed"), LOST_RESPONSE,
                             key_status(error(code, "SOME_ERROR"), "replayed"))
@@ -411,6 +402,22 @@ class IdempotentRetryTest(unittest.TestCase):
         assert_that(e.is_safe_to_retry_with_same_key()).is_true()
         assert_that(e.idempotency_key).is_not_none()
 
+    def test_a_lost_response_inside_an_except_block_of_a_never_sent_failure_has_an_unknown_outcome(self):
+        client = self.client()
+        self.server.enqueue(key_status(200, "ignored"), LOST_RESPONSE)
+        self.send(client, "POST")
+        unreachable = HttpClient("http://127.0.0.1:%d" % free_port(), "secretKey", None, 0, clock=self.clock)
+
+        try:
+            unreachable.url("/").post({})
+            self.fail("expected a SeatsioException")
+        except SeatsioException:
+            e = self.fails(lambda: self.send(client, "POST"))
+
+        assert_that(self.server.request_count).is_equal_to(2)
+        assert_that(e.outcome_is_unknown()).is_true()
+        assert_that(e.is_safe_to_retry_with_same_key()).is_false()
+
     def test_a_get_that_was_never_sent_is_retried_until_the_retries_run_out(self):
         url = self.server.url()
         self.server.close()
@@ -471,7 +478,7 @@ class IdempotentRetryTest(unittest.TestCase):
     def test_failures_are_classified(self, _, cause, delivery):
         assert_that(Delivery.of(cause)).is_equal_to(delivery)
 
-    def test_a_lost_response_is_safe_to_retry_with_the_same_key_on_a_route_that_honors_keys(self):
+    def test_a_lost_response_is_safe_to_retry_with_the_same_key_when_the_server_honors_keys(self):
         client = self.client()
         self.server.enqueue(key_status(200, "executed"), LOST_RESPONSE)
 
@@ -755,7 +762,7 @@ class IdempotentRetryTest(unittest.TestCase):
         assert_that(e.idempotency_key_honored).is_true()
         assert_that(e.is_safe_to_retry_with_same_key()).is_true()
 
-    def test_a_5xx_without_a_status_is_safe_to_retry_with_the_same_key_on_a_route_that_honors_keys(self):
+    def test_a_5xx_without_a_status_is_safe_to_retry_with_the_same_key_when_the_server_honors_keys(self):
         client = self.client()
         self.server.enqueue(key_status(200, "executed"), error(502, "BAD_GATEWAY"))
 

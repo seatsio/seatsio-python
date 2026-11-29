@@ -69,7 +69,7 @@ class IdempotencyTest(SeatsioClientTest):
             proxy.start()
             client_via_proxy = Client(Region(proxy.url()), self.user["secretKey"])
 
-            first = client_via_proxy.events.create(chart_key)  # the client learns that the route honors keys
+            first = client_via_proxy.events.create(chart_key)  # the client learns that the server honors keys
             second = client_via_proxy.events.create(chart_key)  # response lost, retried with the same key, replayed
 
             assert_that(proxy.request_count).is_equal_to(3)

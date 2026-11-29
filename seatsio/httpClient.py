@@ -46,7 +46,7 @@ class HttpClient:
     def max_retries(self):
         """
         The number of times the client retries a request after the first attempt, whatever the reason. Shared with
-        the copies made by with_idempotency_key().
+        the copies made by with_idempotency_key() and with_workspace_key().
         """
         return self._state.max_retries
 
@@ -222,7 +222,6 @@ def _causes(error):
         pending.append(getattr(current, "reason", None))
         pending.extend(arg for arg in current.args if isinstance(arg, BaseException))
         pending.append(current.__cause__)
-        pending.append(current.__context__)
     return seen
 
 

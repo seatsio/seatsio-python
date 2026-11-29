@@ -6,9 +6,10 @@ class SeatsioException(Exception):
     """
     A failed request.
 
-    For a POST or DELETE, ``idempotency_key`` is the Idempotency-Key the request carried, ``idempotency_key_honored``
-    and ``replayed`` say what the server did with it (from the Idempotency-Key-Status response header), and
+    For a POST, PUT or DELETE, ``idempotency_key`` is the Idempotency-Key the request carried, and
     ``outcome_is_unknown()`` and ``is_safe_to_retry_with_same_key()`` say whether and how the request can be retried.
+    For a POST or DELETE, ``idempotency_key_honored`` and ``replayed`` say what the server did with the key (from the
+    Idempotency-Key-Status response header); the server reports no status for a PUT.
     """
 
     def __init__(self, request, response=None, cause=None, keys_honored=False,
@@ -111,8 +112,8 @@ class SeatsioException(Exception):
         True if the request may or may not have been executed: the response was lost after the request was sent, the
         server answered with a 5xx, the key was still in use after all retries (the first request may still
         succeed), or an earlier attempt may have been executed and the final response is an error that doesn't say.
-        False for a request that never reached the server, for a replayed response, and for a 4xx of a request no
-        attempt of which may have run, other than IDEMPOTENCY_KEY_IN_USE.
+        False for a request that never reached the server, for a replayed 4xx, and for a 4xx of a request no attempt
+        of which may have run, other than IDEMPOTENCY_KEY_IN_USE. A replayed 5xx keeps an unknown outcome.
         """
         return self._outcome_is_unknown
 
