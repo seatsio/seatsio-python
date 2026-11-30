@@ -86,6 +86,10 @@ class HttpClient:
         Sends one request, and retries it as long as that's safe: on a 429, on a 409 IDEMPOTENCY_KEY_IN_USE, when the
         request never reached the server, and when the response of a write was lost while the server honors
         idempotency keys. Every retry sends the same request, with the same Idempotency-Key.
+
+        A write doesn't follow redirects: a failure on the way to the new location would look like a request that
+        never reached the server, while the write itself may already have run. A 3xx is an error with an unknown
+        outcome instead.
         """
         if http_method in SAFE_METHODS:
             call = _Read(_Request(http_method, url, None))
@@ -100,7 +104,7 @@ class HttpClient:
         while True:
             try:
                 response = requests.request(http_method, url, auth=(self.secret_key, ''), headers=headers, data=data,
-                                            timeout=self.timeout)
+                                            timeout=self.timeout, allow_redirects=call.follows_redirects)
             except Exception as cause:
                 delivery = Delivery.of(cause)
                 deadline = start + NEVER_SENT_RETRY_WINDOW_SECONDS if delivery == Delivery.NEVER_SENT else None
@@ -112,7 +116,7 @@ class HttpClient:
             if is_retryable(response) and self.__wait_before_retry(retry_count, call, None):
                 retry_count += 1
                 continue
-            if response.status_code >= 400:
+            if response.status_code >= 400 or (not call.follows_redirects and response.status_code >= 300):
                 raise call.response_failure(response)
             return response
 
@@ -240,6 +244,7 @@ def _failed_during_tls_handshake(error):
 
 
 class _Read:
+    follows_redirects = True
 
     def __init__(self, request):
         self.request = request
@@ -269,6 +274,7 @@ class _Read:
 
 
 class _Write:
+    follows_redirects = False
 
     def __init__(self, request, state):
         self.request = request

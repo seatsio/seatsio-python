@@ -49,7 +49,8 @@ class SeatsioException(Exception):
         status = IdempotencyKeyStatus.of(response)
         self.idempotency_key_honored = None if status is None else status.key_honored
         self.replayed = status is IdempotencyKeyStatus.REPLAYED
-        self._outcome_is_unknown = response.status_code >= 500 or is_idempotency_key_in_use(response) \
+        self._outcome_is_unknown = response.status_code >= 500 or 300 <= response.status_code < 400 \
+            or is_idempotency_key_in_use(response) \
             or (earlier_attempt_may_have_run and not self.replayed)
         key_honored = keys_honored if status is None else status.key_honored
         self._safe_to_retry_with_same_key = self._outcome_is_unknown \
@@ -110,8 +111,9 @@ class SeatsioException(Exception):
     def outcome_is_unknown(self):
         """
         True if the request may or may not have been executed: the response was lost after the request was sent, the
-        server answered with a 5xx, the key was still in use after all retries (the first request may still
-        succeed), or an earlier attempt may have been executed and the final response is an error that doesn't say.
+        server answered with a 5xx, it answered a write with a 3xx (writes don't follow redirects), the key was still
+        in use after all retries (the first request may still succeed), or an earlier attempt may have been executed
+        and the final response is an error that doesn't say.
         False for a request that never reached the server, for a replayed 4xx, and for a 4xx of a request no attempt
         of which may have run, other than IDEMPOTENCY_KEY_IN_USE. A replayed 5xx keeps an unknown outcome.
         """

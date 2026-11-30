@@ -8,7 +8,7 @@ from seatsio import Client, Region
 from seatsio.exceptions import SeatsioException, RateLimitExceededException
 from seatsio.httpClient import HttpClient, Delivery
 from tests.util.asserts import assert_that
-from tests.util.fakeServer import FakeServer, FakeClock, LOST_RESPONSE, status, key_status, json_reply, error, \
+from tests.util.fakeServer import FakeServer, FakeClock, LOST_RESPONSE, Reply, status, key_status, json_reply, error, \
     free_port
 
 BOOK = "/events/{key}/actions/book"
@@ -461,6 +461,37 @@ class IdempotentRetryTest(unittest.TestCase):
         assert_that(self.clock.sleeps).is_equal_to(1)
         assert_that(e.outcome_is_unknown()).is_false()
         assert_that(e.is_safe_to_retry_with_same_key()).is_true()
+
+    @parameterized.expand([(m, c) for m in ("POST", "PUT", "DELETE") for c in (301, 302, 303, 307, 308)])
+    def test_a_write_does_not_follow_a_redirect(self, method, code):
+        unreachable = "http://127.0.0.1:%d/elsewhere" % free_port()
+        self.server.enqueue(Reply(code, {"Location": unreachable}))
+
+        e = self.fails(lambda: self.send(self.client(), method))
+
+        assert_that(self.server.request_count).is_equal_to(1)
+        assert_that(self.clock.sleeps).is_equal_to(0)
+        assert_that(e.cause).is_none()
+        assert_that(e.outcome_is_unknown()).is_true()
+        assert_that(e.is_safe_to_retry_with_same_key()).is_false()
+        assert_that(e.idempotency_key).is_equal_to(self.server.sent_idempotency_keys()[0])
+
+    def test_a_redirected_write_is_safe_to_retry_with_the_same_key_when_the_server_honors_keys(self):
+        self.server.enqueue(key_status(Reply(303, {"Location": "/elsewhere"}), "executed"))
+
+        e = self.fails(lambda: self.send(self.client(), "POST"))
+
+        assert_that(self.server.request_count).is_equal_to(1)
+        assert_that(e.outcome_is_unknown()).is_true()
+        assert_that(e.is_safe_to_retry_with_same_key()).is_true()
+
+    def test_a_get_follows_a_redirect(self):
+        self.server.enqueue(Reply(302, {"Location": self.server.url("/elsewhere")}), json_reply(200, '{"a": 1}'))
+
+        response = self.send(self.client(), "GET")
+
+        assert_that(response).is_equal_to({"a": 1})
+        assert_that([r.target for r in self.server.requests]).is_equal_to(["/", "/elsewhere"])
 
     @parameterized.expand([
         ("connect timeout", requests.exceptions.ConnectTimeout(), Delivery.NEVER_SENT),
