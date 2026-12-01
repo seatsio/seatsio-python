@@ -15,7 +15,8 @@ class ExponentialBackoffTest(SeatsioClientTest):
             client.url("/status/429").get()
             raise Exception("Should have failed")
         except RateLimitExceededException as e:
-            assert_that(e.message).is_equal_to("Error while executing GET " + self.httpbin_url() + "/status/429")
+            assert_that(e.message).is_equal_to(
+                "GET " + self.httpbin_url() + "/status/429 resulted in a 429 Too Many Requests response. Body: ")
             wait_time = int(time.time() - start)
             assert_that(wait_time).is_between(10, 20)
 
@@ -26,7 +27,8 @@ class ExponentialBackoffTest(SeatsioClientTest):
             client.url("/status/429").post()
             raise Exception("Should have failed")
         except RateLimitExceededException as e:
-            assert_that(e.message).is_equal_to("Error while executing POST " + self.httpbin_url() + "/status/429")
+            assert_that(e.message).is_equal_to(
+                "POST " + self.httpbin_url() + "/status/429 resulted in a 429 Too Many Requests response. Body: ")
             wait_time = int(time.time() - start)
             assert_that(wait_time).is_between(10, 20)
 
@@ -37,7 +39,8 @@ class ExponentialBackoffTest(SeatsioClientTest):
             client.url("/status/429").delete()
             raise Exception("Should have failed")
         except RateLimitExceededException as e:
-            assert_that(e.message).is_equal_to("Error while executing DELETE " + self.httpbin_url() + "/status/429")
+            assert_that(e.message).is_equal_to(
+                "DELETE " + self.httpbin_url() + "/status/429 resulted in a 429 Too Many Requests response. Body: ")
             wait_time = int(time.time() - start)
             assert_that(wait_time).is_between(10, 20)
 
@@ -48,7 +51,8 @@ class ExponentialBackoffTest(SeatsioClientTest):
             client.url("/status/400").get()
             raise Exception("Should have failed")
         except SeatsioException as e:
-            assert_that(e.message).is_equal_to("Error while executing GET " + self.httpbin_url() + "/status/400")
+            assert_that(e.message).is_equal_to(
+                "GET " + self.httpbin_url() + "/status/400 resulted in a 400 Bad Request response. Body: ")
             wait_time = int(time.time() - start)
             assert_that(wait_time).is_between(0, 5)
 
@@ -59,7 +63,8 @@ class ExponentialBackoffTest(SeatsioClientTest):
             client.url("/status/429").get()
             raise Exception("Should have failed")
         except RateLimitExceededException as e:
-            assert_that(e.message).is_equal_to("Error while executing GET " + self.httpbin_url() + "/status/429")
+            assert_that(e.message).is_equal_to(
+                "GET " + self.httpbin_url() + "/status/429 resulted in a 429 Too Many Requests response. Body: ")
             wait_time = int(time.time() - start)
             assert_that(wait_time).is_between(0, 5)
 
