@@ -1,6 +1,3 @@
-from seatsio.domain import price_modifier_fields
-
-
 class EventProperties:
     def __init__(self, event_key=None, name=None, date=None, table_booking_config=None, object_categories=None, categories=None, channels=None, for_sale_config=None,
                  price_modifiers=None, object_price_modifiers=None):
@@ -20,4 +17,7 @@ class EventProperties:
             self.channels = [c.to_json() for c in channels]
         if for_sale_config is not None:
             self.forSaleConfig = for_sale_config.to_json()
-        self.__dict__.update(price_modifier_fields(price_modifiers, object_price_modifiers))
+        if price_modifiers is not None:
+            self.priceModifiers = [p.to_json() for p in price_modifiers]
+        if object_price_modifiers is not None:
+            self.objectPriceModifiers = object_price_modifiers

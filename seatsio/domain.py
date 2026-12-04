@@ -105,15 +105,6 @@ class PriceModifier:
             return list(map(PriceModifier.create, lst))
 
 
-def price_modifier_fields(price_modifiers, object_price_modifiers):
-    fields = {}
-    if price_modifiers is not None:
-        fields["priceModifiers"] = [p.to_json() for p in price_modifiers]
-    if object_price_modifiers is not None:
-        fields["objectPriceModifiers"] = object_price_modifiers
-    return fields
-
-
 class Event:
     def __init__(self, data):
         self.id = data.get("id")

@@ -1,4 +1,4 @@
-from seatsio.domain import Season, Event, price_modifier_fields
+from seatsio.domain import Season, Event
 from seatsio.seasons.updateSeasonRequest import UpdateSeasonRequest
 
 
@@ -34,7 +34,10 @@ class SeasonsClient:
             request['forSaleConfig'] = for_sale_config.to_json()
         if for_sale_propagated is not None:
             request['forSalePropagated'] = for_sale_propagated
-        request.update(price_modifier_fields(price_modifiers, object_price_modifiers))
+        if price_modifiers is not None:
+            request['priceModifiers'] = [p.to_json() for p in price_modifiers]
+        if object_price_modifiers is not None:
+            request['objectPriceModifiers'] = object_price_modifiers
 
         response = self.http_client.url("/seasons").post(request)
         return Season(response.json())
