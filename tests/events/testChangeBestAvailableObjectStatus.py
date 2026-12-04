@@ -1,4 +1,4 @@
-from seatsio.domain import EventObjectInfo
+from seatsio.domain import EventObjectInfo, PriceModifier
 from seatsio import ChannelCreationParams
 from seatsio.exceptions import BestAvailableObjectsNotFoundException, SeatsioException
 from tests.seatsioClientTest import SeatsioClientTest
