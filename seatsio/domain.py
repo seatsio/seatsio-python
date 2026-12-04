@@ -70,6 +70,41 @@ class Category:
             return list(map(Category.create, lst))
 
 
+class PriceModifier:
+
+    def __init__(self, key, name, color=None):
+        self.key = key
+        self.name = name
+        self.color = color
+
+    def __eq__(self, other):
+        return isinstance(other, PriceModifier) and \
+            self.key == other.key and \
+            self.name == other.name and \
+            self.color == other.color
+
+    def __hash__(self):
+        return hash((self.key, self.name, self.color))
+
+    def __repr__(self):
+        return "PriceModifier(" + repr(self.key) + ", " + repr(self.name) + ", " + repr(self.color) + ")"
+
+    def to_json(self):
+        json = {"key": self.key, "name": self.name}
+        if self.color is not None:
+            json["color"] = self.color
+        return json
+
+    @classmethod
+    def create(cls, data):
+        return PriceModifier(data.get("key"), data.get("name"), data.get("color"))
+
+    @classmethod
+    def create_list(cls, lst):
+        if lst is not None:
+            return list(map(PriceModifier.create, lst))
+
+
 class Event:
     def __init__(self, data):
         self.id = data.get("id")
@@ -89,6 +124,8 @@ class Event:
         self.top_level_season_key = data.get("topLevelSeasonKey")
         self.object_categories = data.get("objectCategories")
         self.categories = Category.create_list(data.get("categories"))
+        self.price_modifiers = PriceModifier.create_list(data.get("priceModifiers"))
+        self.object_price_modifiers = data.get("objectPriceModifiers")
         self.is_in_the_past = data.get("isInThePast")
         self.partial_season_keys_for_event = data.get("partialSeasonKeysForEvent")
 
@@ -311,6 +348,8 @@ class EventObjectInfo:
         self.ids = item_data.get("ids")
         self.category_label = item_data.get("categoryLabel")
         self.category_key = item_data.get("categoryKey")
+        self.price_modifier_key = item_data.get("priceModifierKey")
+        self.price_modifier_name = item_data.get("priceModifierName")
         self.ticket_type = item_data.get("ticketType")
         self.order_id = item_data.get("orderId")
         self.for_sale = item_data.get("forSale")

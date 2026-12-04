@@ -9,7 +9,8 @@ class SeasonsClient:
         self.seatsio_client = seatsio_client
 
     def create(self, chart_key, key=None, name=None, number_of_events=None, event_keys=None, table_booking_config=None,
-               object_categories=None, categories=None, channels=None, for_sale_config=None, for_sale_propagated=None):
+               object_categories=None, categories=None, channels=None, for_sale_config=None, for_sale_propagated=None,
+               price_modifiers=None, object_price_modifiers=None):
         request = {}
         if chart_key:
             request['chartKey'] = chart_key
@@ -33,13 +34,18 @@ class SeasonsClient:
             request['forSaleConfig'] = for_sale_config.to_json()
         if for_sale_propagated is not None:
             request['forSalePropagated'] = for_sale_propagated
+        if price_modifiers is not None:
+            request['priceModifiers'] = [p.to_json() for p in price_modifiers]
+        if object_price_modifiers is not None:
+            request['objectPriceModifiers'] = object_price_modifiers
 
         response = self.http_client.url("/seasons").post(request)
         return Season(response.json())
 
     def update(self, key, event_key=None, name=None, table_booking_config=None, object_categories=None,
-               categories=None, for_sale_propagated=None):
-        request = UpdateSeasonRequest(event_key, name, table_booking_config, object_categories, categories, for_sale_propagated)
+               categories=None, for_sale_propagated=None, price_modifiers=None, object_price_modifiers=None):
+        request = UpdateSeasonRequest(event_key, name, table_booking_config, object_categories, categories,
+                                      for_sale_propagated, price_modifiers, object_price_modifiers)
         self.http_client.url("/events/{key}", key=key).post(request)
 
     def create_partial_season(self, top_level_season_key, partial_season_key=None, name=None, event_keys=None):

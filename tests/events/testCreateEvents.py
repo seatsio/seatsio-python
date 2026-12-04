@@ -1,6 +1,6 @@
 from datetime import datetime, date
 
-from seatsio import TableBookingConfig, Category, Channel, ForSaleConfig, ChannelCreationParams
+from seatsio import TableBookingConfig, Category, Channel, ForSaleConfig, ChannelCreationParams, PriceModifier
 from seatsio.events.eventProperties import EventProperties
 from seatsio.exceptions import SeatsioException
 from tests.seatsioClientTest import SeatsioClientTest
@@ -121,3 +121,14 @@ class CreateEventsTest(SeatsioClientTest):
         ])
 
         assert_that(events).extracting("for_sale_config").contains_exactly(for_sale_config_1, for_sale_config_2)
+
+    def test_price_modifiers_can_be_passed_in(self):
+        chart_key = self.create_test_chart()
+
+        events = self.client.events.create_multiple(chart_key, [
+            EventProperties(price_modifiers=[PriceModifier('aisle', 'Aisle', '#00AAFF')],
+                            object_price_modifiers={'A-1': 'aisle'})
+        ])
+
+        assert_that(events[0].price_modifiers).contains_exactly(PriceModifier('aisle', 'Aisle', '#00AAFF'))
+        assert_that(events[0].object_price_modifiers).is_equal_to({'A-1': 'aisle'})

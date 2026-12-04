@@ -1,6 +1,6 @@
 from datetime import datetime, date
 
-from seatsio import TableBookingConfig, Category
+from seatsio import TableBookingConfig, Category, PriceModifier
 from tests.seatsioClientTest import SeatsioClientTest
 from tests.util.asserts import assert_that
 
@@ -92,3 +92,41 @@ class UpdateEventTest(SeatsioClientTest):
         self.client.events.update("event1", is_in_the_past=True)
         retrieved_event = self.client.events.retrieve("event1")
         assert_that(retrieved_event.is_in_the_past).is_true()
+
+    def test_updatePriceModifiers(self):
+        chart_key = self.create_test_chart()
+        event = self.client.events.create(chart_key,
+                                          price_modifiers=[PriceModifier('aisle', 'Aisle', '#00AAFF')],
+                                          object_price_modifiers={'A-1': 'aisle'})
+
+        self.client.events.update(event.key,
+                                  price_modifiers=[PriceModifier('gold', 'Gold', '#FFD700')],
+                                  object_price_modifiers={'A-2': 'gold'})
+
+        retrieved_event = self.client.events.retrieve(event.key)
+        assert_that(retrieved_event.price_modifiers).contains_exactly(PriceModifier('gold', 'Gold', '#FFD700'))
+        assert_that(retrieved_event.object_price_modifiers).is_equal_to({'A-2': 'gold'})
+
+    def test_omittedPriceModifierFieldsAreKept(self):
+        chart_key = self.create_test_chart()
+        event = self.client.events.create(chart_key,
+                                          price_modifiers=[PriceModifier('aisle', 'Aisle', '#00AAFF')],
+                                          object_price_modifiers={'A-1': 'aisle'})
+
+        self.client.events.update(event.key, name='new name')
+
+        retrieved_event = self.client.events.retrieve(event.key)
+        assert_that(retrieved_event.price_modifiers).contains_exactly(PriceModifier('aisle', 'Aisle', '#00AAFF'))
+        assert_that(retrieved_event.object_price_modifiers).is_equal_to({'A-1': 'aisle'})
+
+    def test_removeObjectPriceModifiers(self):
+        chart_key = self.create_test_chart()
+        event = self.client.events.create(chart_key,
+                                          price_modifiers=[PriceModifier('aisle', 'Aisle', '#00AAFF')],
+                                          object_price_modifiers={'A-1': 'aisle'})
+
+        self.client.events.remove_object_price_modifiers(event.key)
+
+        retrieved_event = self.client.events.retrieve(event.key)
+        assert_that(retrieved_event.object_price_modifiers).is_none()
+        assert_that(retrieved_event.price_modifiers).contains_exactly(PriceModifier('aisle', 'Aisle', '#00AAFF'))

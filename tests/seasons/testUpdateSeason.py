@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from seatsio import TableBookingConfig, Category
+from seatsio import TableBookingConfig, Category, PriceModifier
 from tests.seatsioClientTest import SeatsioClientTest
 from tests.util.asserts import assert_that
 
@@ -65,3 +65,28 @@ class UpdateSeasonTest(SeatsioClientTest):
 
         retrieved_season = self.client.seasons.retrieve(season.key)
         assert_that(retrieved_season.for_sale_propagated).is_false()
+
+    def test_updatePriceModifiers(self):
+        chart_key = self.create_test_chart()
+        season = self.client.seasons.create(chart_key,
+                                            price_modifiers=[PriceModifier('aisle', 'Aisle', '#00AAFF')],
+                                            object_price_modifiers={'A-1': 'aisle'})
+
+        self.client.seasons.update(season.key,
+                                   price_modifiers=[PriceModifier('gold', 'Gold', '#FFD700')],
+                                   object_price_modifiers={'A-2': 'gold'})
+
+        retrieved_season = self.client.seasons.retrieve(season.key)
+        assert_that(retrieved_season.price_modifiers).contains_exactly(PriceModifier('gold', 'Gold', '#FFD700'))
+        assert_that(retrieved_season.object_price_modifiers).is_equal_to({'A-2': 'gold'})
+
+    def test_removeObjectPriceModifiers(self):
+        chart_key = self.create_test_chart()
+        season = self.client.seasons.create(chart_key,
+                                            price_modifiers=[PriceModifier('aisle', 'Aisle', '#00AAFF')],
+                                            object_price_modifiers={'A-1': 'aisle'})
+
+        self.client.seasons.update(season.key, object_price_modifiers={})
+
+        retrieved_season = self.client.seasons.retrieve(season.key)
+        assert_that(retrieved_season.object_price_modifiers).is_none()

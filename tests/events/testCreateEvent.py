@@ -1,6 +1,6 @@
 from datetime import datetime, date
 
-from seatsio import TableBookingConfig, Category, Channel, ForSaleConfig, ChannelCreationParams
+from seatsio import TableBookingConfig, Category, Channel, ForSaleConfig, ChannelCreationParams, PriceModifier
 from tests.seatsioClientTest import SeatsioClientTest
 from tests.util.asserts import assert_that
 
@@ -101,3 +101,23 @@ class CreateEventTest(SeatsioClientTest):
         event = self.client.events.create(chart_key, for_sale_config=for_sale_config)
 
         assert_that(event.for_sale_config).is_equal_to(for_sale_config)
+
+    def test_price_modifiers_can_be_passed_in(self):
+        chart_key = self.create_test_chart()
+
+        event = self.client.events.create(chart_key,
+                                          price_modifiers=[PriceModifier('aisle', 'Aisle', '#00AAFF'), PriceModifier('gold', 'Gold')],
+                                          object_price_modifiers={'A-1': 'aisle', 'A-2': 'gold'})
+
+        assert_that(event.price_modifiers).extracting("key").contains_exactly('aisle', 'gold')
+        assert_that(event.price_modifiers[0]).is_equal_to(PriceModifier('aisle', 'Aisle', '#00AAFF'))
+        assert_that(event.price_modifiers[1].name).is_equal_to('Gold')
+        assert_that(event.price_modifiers[1].color).is_not_none()
+        assert_that(event.object_price_modifiers).is_equal_to({'A-1': 'aisle', 'A-2': 'gold'})
+
+    def test_price_modifiers_are_empty_by_default(self):
+        chart_key = self.create_test_chart()
+
+        event = self.client.events.create(chart_key)
+
+        assert_that(event.price_modifiers).is_empty()

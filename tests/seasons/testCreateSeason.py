@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from seatsio import TableBookingConfig, Channel, ForSaleConfig, ChannelCreationParams
+from seatsio import TableBookingConfig, Channel, ForSaleConfig, ChannelCreationParams, PriceModifier
 from tests.seatsioClientTest import SeatsioClientTest
 from tests.util.asserts import assert_that
 
@@ -91,3 +91,13 @@ class CreateSeasonTest(SeatsioClientTest):
         season = self.client.seasons.create(chart_key, for_sale_propagated=False)
 
         assert_that(season.for_sale_propagated).is_false()
+
+    def test_price_modifiers_can_be_passed_in(self):
+        chart_key = self.create_test_chart()
+
+        season = self.client.seasons.create(chart_key,
+                                            price_modifiers=[PriceModifier('aisle', 'Aisle', '#00AAFF')],
+                                            object_price_modifiers={'A-1': 'aisle'})
+
+        assert_that(season.price_modifiers).contains_exactly(PriceModifier('aisle', 'Aisle', '#00AAFF'))
+        assert_that(season.object_price_modifiers).is_equal_to({'A-1': 'aisle'})

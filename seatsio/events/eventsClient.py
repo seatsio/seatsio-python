@@ -25,10 +25,12 @@ class EventsClient(ListableObjectsClient):
         self.channels = ChannelsClient(self.http_client)
 
     def create(self, chart_key, event_key=None, name=None, date=None, table_booking_config=None,
-               object_categories=None, categories=None, channels=None, for_sale_config=None):
+               object_categories=None, categories=None, channels=None, for_sale_config=None,
+               price_modifiers=None, object_price_modifiers=None):
         response = self.http_client.url("/events").post(
             CreateSingleEventRequest(chart_key, event_key, name, date, table_booking_config,
-                                     object_categories, categories, channels, for_sale_config))
+                                     object_categories, categories, channels, for_sale_config,
+                                     price_modifiers, object_price_modifiers))
         return Event(response.json())
 
     def create_multiple(self, chart_key, events_properties):
@@ -37,12 +39,17 @@ class EventsClient(ListableObjectsClient):
         return Event.create_list(response.json().get("events"))
 
     def update(self, key, event_key=None, name=None, date=None, table_booking_config=None,
-               object_categories=None, categories=None, is_in_the_past=None):
-        request = UpdateEventRequest(event_key, name, date, table_booking_config, object_categories, categories, is_in_the_past)
+               object_categories=None, categories=None, is_in_the_past=None,
+               price_modifiers=None, object_price_modifiers=None):
+        request = UpdateEventRequest(event_key, name, date, table_booking_config, object_categories, categories,
+                                     is_in_the_past, price_modifiers, object_price_modifiers)
         self.http_client.url("/events/{key}", key=key).post(request)
 
     def remove_object_categories(self, key):
         self.update(key, object_categories={})
+
+    def remove_object_price_modifiers(self, key):
+        self.update(key, object_price_modifiers={})
 
     def remove_categories(self, key):
         self.update(key, categories=[])
