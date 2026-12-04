@@ -45,6 +45,15 @@ class EventReports:
     def deep_summary_by_category_key(self, event_key):
         return self.__fetch_deep_summary_report("byCategoryKey", event_key)
 
+    def by_price_modifier(self, event_key, price_modifier_key=None):
+        return self.__fetch_report("byPriceModifier", event_key, price_modifier_key)
+
+    def summary_by_price_modifier(self, event_key):
+        return self.__fetch_summary_report("byPriceModifier", event_key)
+
+    def deep_summary_by_price_modifier(self, event_key):
+        return self.__fetch_deep_summary_report("byPriceModifier", event_key)
+
     def by_label(self, event_key, label=None):
         return self.__fetch_report("byLabel", event_key, label)
 

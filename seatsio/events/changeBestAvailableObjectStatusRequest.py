@@ -1,5 +1,5 @@
 class ChangeBestAvailableObjectStatusRequest:
-    def __init__(self, number, categories, zone, sections, extra_data, ticket_types, status, hold_token, order_id, keep_extra_data, ignore_channels, channel_keys, try_to_prevent_orphan_seats, accessible_seats):
+    def __init__(self, number, categories, zone, sections, extra_data, ticket_types, status, hold_token, order_id, keep_extra_data, ignore_channels, channel_keys, try_to_prevent_orphan_seats, accessible_seats, price_modifiers=None):
         best_available = {"number": number}
         if categories:
             best_available["categories"] = categories
@@ -15,6 +15,8 @@ class ChangeBestAvailableObjectStatusRequest:
             best_available["tryToPreventOrphanSeats"] = try_to_prevent_orphan_seats
         if accessible_seats is not None:
             best_available["accessibleSeats"] = accessible_seats
+        if price_modifiers:
+            best_available["priceModifiers"] = price_modifiers
         self.bestAvailable = best_available
         self.status = status
         if hold_token:
