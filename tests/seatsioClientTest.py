@@ -75,6 +75,16 @@ class SeatsioClientTest(unittest.TestCase):
             else:
                 raise Exception("Failed to create a test user")
 
+    def enable_price_modifiers(self):
+        response = requests.post(
+            url=self.base_url() + "/workspaces/" + self.workspace.key + "/settings",
+            json={"key": "PRICE_MODIFIERS_ENABLED", "value": "true"},
+            auth=(self.user["secretKey"], ''),
+        )
+        response.raise_for_status()
+        # core-v2 caches workspace settings for 1 second
+        time.sleep(1.5)
+
     def wait_for_status_changes(self, event, num_status_changes):
         start = time.time()
         while True:
