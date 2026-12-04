@@ -258,3 +258,13 @@ class ChangeBestAvailableObjectStatusTest(SeatsioClientTest):
         result = self.client.events.hold_best_available(event.key, 2, hold_token=hold_token.hold_token, price_modifiers=["aisle"])
 
         assert_that(result.objects).contains_exactly_in_any_order("C-1", "C-2")
+
+    def test_price_modifiers_and_categories(self):
+        chart_key = self.create_test_chart()
+        event = self.client.events.create(chart_key,
+                                          price_modifiers=[PriceModifier('aisle', 'Aisle')],
+                                          object_price_modifiers={'C-1': 'aisle', 'C-2': 'aisle', 'C-5': 'aisle', 'C-6': 'aisle'})
+
+        result = self.client.events.change_best_available_object_status(event.key, 2, "myStatus", categories=["cat2"], price_modifiers=["aisle"])
+
+        assert_that(result.objects).contains_exactly_in_any_order("C-5", "C-6")
