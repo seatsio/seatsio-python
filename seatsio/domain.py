@@ -126,6 +126,7 @@ class Event:
         self.categories = Category.create_list(data.get("categories"))
         self.price_modifiers = PriceModifier.create_list(data.get("priceModifiers"))
         self.object_price_modifiers = data.get("objectPriceModifiers")
+        self.own_object_price_modifiers = data.get("ownObjectPriceModifiers")
         self.is_in_the_past = data.get("isInThePast")
         self.partial_season_keys_for_event = data.get("partialSeasonKeysForEvent")
 

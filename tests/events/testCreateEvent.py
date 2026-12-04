@@ -114,6 +114,7 @@ class CreateEventTest(SeatsioClientTest):
         assert_that(event.price_modifiers[1].name).is_equal_to('Gold')
         assert_that(event.price_modifiers[1].color).is_not_none()
         assert_that(event.object_price_modifiers).is_equal_to({'A-1': 'aisle', 'A-2': 'gold'})
+        assert_that(event.own_object_price_modifiers).is_equal_to({'A-1': 'aisle', 'A-2': 'gold'})
 
     def test_price_modifiers_are_empty_by_default(self):
         chart_key = self.create_test_chart()

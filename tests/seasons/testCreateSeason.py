@@ -101,3 +101,15 @@ class CreateSeasonTest(SeatsioClientTest):
 
         assert_that(season.price_modifiers).contains_exactly(PriceModifier('aisle', 'Aisle', '#00AAFF'))
         assert_that(season.object_price_modifiers).is_equal_to({'A-1': 'aisle'})
+
+    def test_event_in_season_has_own_object_price_modifiers(self):
+        chart_key = self.create_test_chart()
+        season = self.client.seasons.create(chart_key, event_keys=['event1'],
+                                            price_modifiers=[PriceModifier('aisle', 'Aisle', '#00AAFF')],
+                                            object_price_modifiers={'A-1': 'aisle'})
+        self.client.events.update('event1', object_price_modifiers={'A-2': 'aisle'})
+
+        event = self.client.events.retrieve('event1')
+
+        assert_that(event.object_price_modifiers).is_equal_to({'A-1': 'aisle', 'A-2': 'aisle'})
+        assert_that(event.own_object_price_modifiers).is_equal_to({'A-2': 'aisle'})
