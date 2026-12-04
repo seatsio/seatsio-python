@@ -134,7 +134,7 @@ class EventReportsDeepSummaryTest(SeatsioClientTest):
         assert_that(report.get("NO_PRICE_MODIFIER").get("count") > 0).is_true()
 
     def test_deepSummaryHasPriceModifierBreakdownWhenPriceModifiersAreEnabled(self):
-        self.enable_price_modifiers()
+        self.use_test_company_with_price_modifiers_enabled()
         chart_key = self.create_test_chart()
         event = self.client.events.create(chart_key,
                                           price_modifiers=[PriceModifier('aisle', 'Aisle')],

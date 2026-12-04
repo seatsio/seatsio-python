@@ -13,7 +13,9 @@ class SeatsioClientTest(unittest.TestCase):
 
     def setUp(self):
         super(SeatsioClientTest, self).setUp()
-        company = self.create_test_company()
+        self.use_test_company(self.create_test_company())
+
+    def use_test_company(self, company):
         self.user = company["admin"]
         self.workspace = seatsio.Workspace.create(company["workspace"])
         self.client = self.create_client(self.user["secretKey"], None)
@@ -24,9 +26,10 @@ class SeatsioClientTest(unittest.TestCase):
     def newClient(self, secret_key):
         return seatsio.Client(Region(self.base_url()), secret_key)
 
-    def create_test_company(self):
+    def create_test_company(self, price_modifiers_enabled=False):
         response = requests.post(
             url=self.base_url() + "/system/private/create-test-company",
+            json={"priceModifiersEnabled": True} if price_modifiers_enabled else None,
             auth=(self.system_api_secret(), '')
         )
         if response.ok:
@@ -75,15 +78,8 @@ class SeatsioClientTest(unittest.TestCase):
             else:
                 raise Exception("Failed to create a test user")
 
-    def enable_price_modifiers(self):
-        response = requests.post(
-            url=self.base_url() + "/workspaces/" + self.workspace.key + "/settings",
-            json={"key": "PRICE_MODIFIERS_ENABLED", "value": "true"},
-            auth=(self.user["secretKey"], ''),
-        )
-        response.raise_for_status()
-        # core-v2 caches workspace settings for 1 second
-        time.sleep(1.5)
+    def use_test_company_with_price_modifiers_enabled(self):
+        self.use_test_company(self.create_test_company(price_modifiers_enabled=True))
 
     def wait_for_status_changes(self, event, num_status_changes):
         start = time.time()
