@@ -1,6 +1,6 @@
 from datetime import datetime, date
 
-from seatsio import TableBookingConfig, Category, PriceModifier
+from seatsio import TableBookingConfig, Category, PriceModifier, EventObjectInfo
 from tests.seatsioClientTest import SeatsioClientTest
 from tests.util.asserts import assert_that
 
@@ -130,3 +130,44 @@ class UpdateEventTest(SeatsioClientTest):
         retrieved_event = self.client.events.retrieve(event.key)
         assert_that(retrieved_event.object_price_modifiers).is_none()
         assert_that(retrieved_event.price_modifiers).contains_exactly(PriceModifier('aisle', 'Aisle', '#00AAFF'))
+
+    def test_removePriceModifiers(self):
+        chart_key = self.create_test_chart()
+        event = self.client.events.create(chart_key,
+                                          price_modifiers=[PriceModifier('aisle', 'Aisle', '#00AAFF')],
+                                          object_price_modifiers={'A-1': 'aisle'})
+
+        self.client.events.remove_price_modifiers(event.key)
+
+        retrieved_event = self.client.events.retrieve(event.key)
+        assert_that(retrieved_event.price_modifiers).is_empty()
+        assert_that(retrieved_event.object_price_modifiers).is_none()
+
+    def test_removePriceModifiersOfEventInSeasonKeepsTheSeasonsPriceModifiers(self):
+        chart_key = self.create_test_chart()
+        season = self.client.seasons.create(chart_key,
+                                            price_modifiers=[PriceModifier('aisle', 'Aisle', '#00AAFF')],
+                                            object_price_modifiers={'A-1': 'aisle'})
+        event = self.client.seasons.create_events(season.key, number_of_events=1)[0]
+        self.client.events.update(event.key, object_price_modifiers={'A-1': EventObjectInfo.NO_PRICE_MODIFIER})
+
+        self.client.events.remove_price_modifiers(event.key)
+
+        retrieved_event = self.client.events.retrieve(event.key)
+        assert_that(retrieved_event.price_modifiers).contains_exactly(PriceModifier('aisle', 'Aisle', '#00AAFF'))
+        assert_that(retrieved_event.object_price_modifiers).is_equal_to({'A-1': 'aisle'})
+        assert_that(retrieved_event.own_object_price_modifiers).is_none()
+
+    def test_removeObjectPriceModifiersOfEventInSeasonKeepsTheSeasonsPriceModifiers(self):
+        chart_key = self.create_test_chart()
+        season = self.client.seasons.create(chart_key,
+                                            price_modifiers=[PriceModifier('aisle', 'Aisle', '#00AAFF')],
+                                            object_price_modifiers={'A-1': 'aisle'})
+        event = self.client.seasons.create_events(season.key, number_of_events=1)[0]
+        self.client.events.update(event.key, object_price_modifiers={'A-1': EventObjectInfo.NO_PRICE_MODIFIER})
+
+        self.client.events.remove_object_price_modifiers(event.key)
+
+        retrieved_event = self.client.events.retrieve(event.key)
+        assert_that(retrieved_event.object_price_modifiers).is_equal_to({'A-1': 'aisle'})
+        assert_that(retrieved_event.own_object_price_modifiers).is_none()

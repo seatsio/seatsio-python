@@ -48,6 +48,9 @@ class EventsClient(ListableObjectsClient):
     def remove_object_categories(self, key):
         self.update(key, object_categories={})
 
+    def remove_price_modifiers(self, key):
+        self.update(key, price_modifiers=[], object_price_modifiers={})
+
     def remove_object_price_modifiers(self, key):
         self.update(key, object_price_modifiers={})
 

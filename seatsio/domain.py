@@ -129,6 +129,7 @@ class Event:
         self.own_object_price_modifiers = data.get("ownObjectPriceModifiers")
         self.is_in_the_past = data.get("isInThePast")
         self.partial_season_keys_for_event = data.get("partialSeasonKeysForEvent")
+        self.season = SeasonData.create(data.get("season"))
 
     @classmethod
     def create_list(cls, lst):
@@ -153,6 +154,17 @@ class Season(Event):
 
     def is_season(self):
         return True
+
+
+class SeasonData:
+    def __init__(self, data):
+        self.for_sale_config = ForSaleConfig.create(data.get("forSaleConfig"))
+        self.object_price_modifiers = data.get("objectPriceModifiers")
+
+    @classmethod
+    def create(cls, data):
+        if data is not None:
+            return SeasonData(data)
 
 
 def event_from_json(json):
@@ -341,6 +353,7 @@ class EventObjectInfo:
     BOOKED = "booked"
     HELD = "reservedByToken"
     RESALE = "resale"
+    NO_PRICE_MODIFIER = "NO_PRICE_MODIFIER"
 
     def __init__(self, item_data):
         self.status = item_data.get("status")
