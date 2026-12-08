@@ -25,10 +25,12 @@ class EventsClient(ListableObjectsClient):
         self.channels = ChannelsClient(self.http_client)
 
     def create(self, chart_key, event_key=None, name=None, date=None, table_booking_config=None,
-               object_categories=None, categories=None, channels=None, for_sale_config=None):
+               object_categories=None, categories=None, channels=None, for_sale_config=None,
+               price_modifiers=None, object_price_modifiers=None):
         response = self.http_client.url("/events").post(
             CreateSingleEventRequest(chart_key, event_key, name, date, table_booking_config,
-                                     object_categories, categories, channels, for_sale_config))
+                                     object_categories, categories, channels, for_sale_config,
+                                     price_modifiers, object_price_modifiers))
         return Event(response.json())
 
     def create_multiple(self, chart_key, events_properties):
@@ -37,12 +39,20 @@ class EventsClient(ListableObjectsClient):
         return Event.create_list(response.json().get("events"))
 
     def update(self, key, event_key=None, name=None, date=None, table_booking_config=None,
-               object_categories=None, categories=None, is_in_the_past=None):
-        request = UpdateEventRequest(event_key, name, date, table_booking_config, object_categories, categories, is_in_the_past)
+               object_categories=None, categories=None, is_in_the_past=None,
+               price_modifiers=None, object_price_modifiers=None):
+        request = UpdateEventRequest(event_key, name, date, table_booking_config, object_categories, categories,
+                                     is_in_the_past, price_modifiers, object_price_modifiers)
         self.http_client.url("/events/{key}", key=key).post(request)
 
     def remove_object_categories(self, key):
         self.update(key, object_categories={})
+
+    def remove_price_modifiers(self, key):
+        self.update(key, price_modifiers=[], object_price_modifiers={})
+
+    def remove_object_price_modifiers(self, key):
+        self.update(key, object_price_modifiers={})
 
     def remove_categories(self, key):
         self.update(key, categories=[])
@@ -84,7 +94,8 @@ class EventsClient(ListableObjectsClient):
 
     def book_best_available(self, event_key, number, categories=None, hold_token=None, extra_data=None,
                             ticket_types=None, order_id=None, keep_extra_data=None, ignore_channels=None,
-                            channel_keys=None, try_to_prevent_orphan_seats=None, zone=None):
+                            channel_keys=None, try_to_prevent_orphan_seats=None, zone=None,
+                            price_modifiers=None):
         return self.change_best_available_object_status(
             event_key,
             number,
@@ -98,12 +109,14 @@ class EventsClient(ListableObjectsClient):
             ignore_channels,
             channel_keys,
             try_to_prevent_orphan_seats,
-            zone
+            zone,
+            price_modifiers=price_modifiers
         )
 
     def hold_best_available(self, event_key, number, categories=None, hold_token=None, extra_data=None,
                             ticket_types=None, order_id=None, keep_extra_data=None, ignore_channels=None,
-                            channel_keys=None, try_to_prevent_orphan_seats=None, zone=None):
+                            channel_keys=None, try_to_prevent_orphan_seats=None, zone=None,
+                            price_modifiers=None):
         return self.change_best_available_object_status(
             event_key,
             number,
@@ -117,17 +130,18 @@ class EventsClient(ListableObjectsClient):
             ignore_channels,
             channel_keys,
             try_to_prevent_orphan_seats,
-            zone
+            zone,
+            price_modifiers=price_modifiers
         )
 
     def change_best_available_object_status(self, event_key, number, status, categories=None, hold_token=None,
                                             extra_data=None, ticket_types=None, order_id=None, keep_extra_data=None,
                                             ignore_channels=None, channel_keys=None, try_to_prevent_orphan_seats=None,
-                                            zone=None, sections=None, accessible_seats=None):
+                                            zone=None, sections=None, accessible_seats=None, price_modifiers=None):
         response = self.http_client.url("/events/{key}/actions/change-object-status", key=event_key).post(
             ChangeBestAvailableObjectStatusRequest(number, categories, zone, sections, extra_data, ticket_types, status,
                                                    hold_token, order_id, keep_extra_data, ignore_channels, channel_keys,
-                                                   try_to_prevent_orphan_seats, accessible_seats))
+                                                   try_to_prevent_orphan_seats, accessible_seats, price_modifiers))
         return BestAvailableObjects(response.json())
 
     def release(self, event_key_or_keys, object_or_objects, hold_token=None, order_id=None, keep_extra_data=None,

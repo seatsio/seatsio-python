@@ -1,4 +1,4 @@
-
+from seatsio import PriceModifier
 from seatsio.events.objectProperties import ObjectProperties
 from tests.seatsioClientTest import SeatsioClientTest
 from tests.util.asserts import assert_that
@@ -118,3 +118,30 @@ class EventReportsDeepSummaryTest(SeatsioClientTest):
         assert_that(report.get("NO_CHANNEL").get("count")).is_equal_to(232)
         assert_that(report.get("NO_CHANNEL").get("byCategoryLabel").get("Cat1").get("count")).is_equal_to(116)
         assert_that(report.get("NO_CHANNEL").get("byCategoryLabel").get("Cat1").get("bySection").get("NO_SECTION")).is_equal_to(116)
+
+    def test_deepSummaryByPriceModifier(self):
+        chart_key = self.create_test_chart()
+        event = self.client.events.create(chart_key,
+                                          price_modifiers=[PriceModifier('aisle', 'Aisle')],
+                                          object_price_modifiers={'A-1': 'aisle', 'A-2': 'aisle'})
+        self.client.events.book(event.key, ["A-1"])
+
+        report = self.client.events.reports.deep_summary_by_price_modifier(event.key)
+
+        assert_that(report.get("aisle").get("count")).is_equal_to(2)
+        assert_that(report.get("aisle").get("bySection").get("NO_SECTION").get("count")).is_equal_to(2)
+        assert_that(report.get("aisle").get("bySection").get("NO_SECTION").get("byAvailability").get("not_available")).is_equal_to(1)
+        assert_that(report.get("NO_PRICE_MODIFIER").get("count") > 0).is_true()
+
+    def test_deepSummaryHasPriceModifierBreakdownWhenPriceModifiersAreEnabled(self):
+        self.use_test_company_with_price_modifiers_enabled()
+        chart_key = self.create_test_chart()
+        event = self.client.events.create(chart_key,
+                                          price_modifiers=[PriceModifier('aisle', 'Aisle')],
+                                          object_price_modifiers={'A-1': 'aisle', 'A-2': 'aisle'})
+        self.client.events.book(event.key, ["A-1"])
+
+        report = self.client.events.reports.deep_summary_by_status(event.key)
+
+        assert_that(report.get("booked").get("byPriceModifier").get("aisle").get("count")).is_equal_to(1)
+        assert_that(report.get("free").get("byPriceModifier").get("aisle").get("count")).is_equal_to(1)

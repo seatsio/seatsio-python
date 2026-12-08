@@ -1,4 +1,4 @@
-from seatsio.domain import EventReport, EventObjectInfo, TableBookingConfig
+from seatsio.domain import EventReport, EventObjectInfo, TableBookingConfig, PriceModifier
 from seatsio import ChannelCreationParams
 from seatsio.events.objectProperties import ObjectProperties
 from tests.seatsioClientTest import SeatsioClientTest
@@ -434,3 +434,39 @@ class EventReportsTest(SeatsioClientTest):
                 if item.label == label:
                     return item
         raise ValueError("no report item found with label " + label)
+
+    def testByPriceModifier(self):
+        chart_key = self.create_test_chart()
+        event = self.client.events.create(chart_key,
+                                          price_modifiers=[PriceModifier('aisle', 'Aisle'), PriceModifier('gold', 'Gold')],
+                                          object_price_modifiers={'A-1': 'aisle', 'A-2': 'aisle', 'B-1': 'gold'})
+
+        report = self.client.events.reports.by_price_modifier(event.key)
+
+        assert_that(report.get("aisle")).extracting("label").contains_exactly_in_any_order("A-1", "A-2")
+        assert_that(report.get("gold")).extracting("label").contains_exactly("B-1")
+        assert_that(report.get("NO_PRICE_MODIFIER")).extracting("label").contains("A-3")
+        assert_that(report.get("NO_PRICE_MODIFIER")).extracting("label").does_not_contain("A-1")
+        assert_that(report.get("aisle")[0].price_modifier_key).is_equal_to("aisle")
+        assert_that(report.get("aisle")[0].price_modifier_name).is_equal_to("Aisle")
+
+    def testBySpecificPriceModifier(self):
+        chart_key = self.create_test_chart()
+        event = self.client.events.create(chart_key,
+                                          price_modifiers=[PriceModifier('aisle', 'Aisle'), PriceModifier('gold', 'Gold')],
+                                          object_price_modifiers={'A-1': 'aisle', 'A-2': 'aisle', 'B-1': 'gold'})
+
+        report = self.client.events.reports.by_price_modifier(event.key, "aisle")
+
+        assert_that(report).extracting("label").contains_exactly_in_any_order("A-1", "A-2")
+
+    def testBySpecificPriceModifierNoPriceModifier(self):
+        chart_key = self.create_test_chart()
+        event = self.client.events.create(chart_key,
+                                          price_modifiers=[PriceModifier('aisle', 'Aisle')],
+                                          object_price_modifiers={'A-1': 'aisle'})
+
+        report = self.client.events.reports.by_price_modifier(event.key, "NO_PRICE_MODIFIER")
+
+        assert_that(report).extracting("label").contains("A-2")
+        assert_that(report).extracting("label").does_not_contain("A-1")
