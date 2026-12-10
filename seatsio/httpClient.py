@@ -101,9 +101,8 @@ class Request:
             raise SeatsioException.from_response(self, response)
         return response
 
-    @staticmethod
-    def should_retry(response):
-        return response.status_code == 429 or response.status_code >= 500
+    def should_retry(self, response):
+        return response.status_code == 429 or response.status_code >= 500 or (self.is_write and is_key_in_use(response))
 
     def try_execute(self):
         try:
@@ -145,3 +144,16 @@ def is_never_sent(cause):
     if isinstance(cause, requests.exceptions.ConnectionError) and cause.args:
         return isinstance(getattr(cause.args[0], "reason", None), NewConnectionError)
     return False
+
+
+def is_key_in_use(response):
+    return response.status_code == 409 and "IDEMPOTENCY_KEY_IN_USE" in error_codes(response)
+
+
+def error_codes(response):
+    try:
+        body = response.json()
+    except ValueError:
+        return []
+    errors = (body.get("errors") if isinstance(body, dict) else None) or []
+    return [error.get("code") for error in errors if isinstance(error, dict)]

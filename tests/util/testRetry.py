@@ -145,3 +145,27 @@ class RetryTest(unittest.TestCase):
             return resource.post({})
         else:
             return resource.delete()
+
+    def test_a_key_in_use_is_retried_with_the_same_key(self):
+        self.server.enqueue(respond_error(409, "IDEMPOTENCY_KEY_IN_USE"))
+        self.server.enqueue(respond_json(200, {}))
+
+        self.client().url("/x").post({})
+
+        keys = self.sent_keys()
+        assert_that(len(keys)).is_equal_to(2)
+        assert_that(keys[1]).is_equal_to(keys[0])
+
+    @parameterized.expand([
+        ("another conflict", 409, "EVENT_KEY_ALREADY_EXISTS"),
+        ("bad request", 400, "INVALID_REQUEST"),
+        ("not found", 404, "EVENT_NOT_FOUND"),
+        ("different request with the same key", 422, "IDEMPOTENCY_KEY_REUSED"),
+    ])
+    def test_another_client_error_is_not_retried(self, _, status, code):
+        self.server.enqueue(respond_error(status, code))
+
+        with self.assertRaises(SeatsioException):
+            self.client().url("/x").post({})
+
+        assert_that(len(self.server.requests)).is_equal_to(1)
