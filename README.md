@@ -234,6 +234,7 @@ except seatsio.exceptions.SeatsioException as e:
 ```
 
 - Retry within 5 minutes. After 10 minutes the server has forgotten the key, and a retry executes the operation again.
+- Retry with the same secret key and workspace key, as `with_idempotency_key()` on the same client does. The server keeps keys per workspace and user, so a retry with other credentials executes the operation again.
 - Use a key for one operation only, and send the same request with it. A different request with the same key is rejected with a `422`.
 - Don't send the same key from two threads at once.
 
