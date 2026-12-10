@@ -1,4 +1,5 @@
 import time
+import uuid
 from urllib.parse import quote, urlencode
 
 import jsonpickle
@@ -102,6 +103,7 @@ class POST:
 
     def __init__(self, max_retries, url, secret_key, workspace_key, timeout):
         self.http_method = "POST"
+        self.idempotency_key = uuid.uuid4()
         self.max_retries = max_retries
         self.url = url
         self.secret_key = secret_key
@@ -126,7 +128,7 @@ class POST:
             return requests.post(
                 url=self.url,
                 auth=(self.secret_key, ''),
-                headers=(common_headers(self.workspace_key)),
+                headers=(write_headers(self.workspace_key, self.idempotency_key)),
                 data=json,
                 timeout=self.timeout
             )
@@ -138,6 +140,7 @@ class DELETE:
 
     def __init__(self, max_retries, url, secret_key, workspace_key, timeout):
         self.http_method = "DELETE"
+        self.idempotency_key = uuid.uuid4()
         self.max_retries = max_retries
         self.url = url
         self.secret_key = secret_key
@@ -162,7 +165,7 @@ class DELETE:
             return requests.delete(
                 self.url,
                 auth=(self.secret_key, ''),
-                headers=(common_headers(self.workspace_key)),
+                headers=(write_headers(self.workspace_key, self.idempotency_key)),
                 data=json,
                 timeout=self.timeout
             )
@@ -175,6 +178,12 @@ def common_headers(workspace_key):
         'X-Workspace-Key': str(workspace_key) if workspace_key else None,
         'X-Client-Lib': 'python'
     }
+
+
+def write_headers(workspace_key, idempotency_key):
+    headers = common_headers(workspace_key)
+    headers['Idempotency-Key'] = str(idempotency_key)
+    return headers
 
 
 def retry(fn, max_retries):
