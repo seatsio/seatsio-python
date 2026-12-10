@@ -11,19 +11,25 @@ class SeatsioException(Exception):
         return self._outcome_is_unknown
 
     def __init__(self, request, response=None, cause=None):
-        if (response is not None) and ("application/json" in response.headers.get("content-type", "")):
-            body = response.json()
-            self.errors = body["errors"]
-            self.requestId = body["requestId"]
-            self.cause = cause
+        body = self.__json_body(response)
+        self.errors = body.get("errors") or None
+        self.requestId = body.get("requestId")
+        self.cause = cause
+        if self.errors:
             self.message = self.__build_exception_message()
-            super(SeatsioException, self).__init__(self.message)
         else:
-            self.errors = None
-            self.requestId = None
-            self.cause = cause
             self.message = "Error while executing " + request.http_method + " " + request.url
-            super(SeatsioException, self).__init__(self.message)
+        super(SeatsioException, self).__init__(self.message)
+
+    @staticmethod
+    def __json_body(response):
+        if response is None or "application/json" not in response.headers.get("content-type", ""):
+            return {}
+        try:
+            body = response.json()
+        except ValueError:
+            return {}
+        return body if isinstance(body, dict) else {}
 
     @staticmethod
     def from_response(request, response):
