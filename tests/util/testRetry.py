@@ -239,3 +239,90 @@ class RetryTest(unittest.TestCase):
 
         assert_that(sum(self.clock.sleeps) <= 300).is_true()
         assert_that(len(self.server.requests)).is_between(9, 11)
+
+    @parameterized.expand([
+        ("lost response", reset_connection()),
+        ("server error", respond(500)),
+        ("key in use", respond_error(409, "IDEMPOTENCY_KEY_IN_USE")),
+    ])
+    def test_a_write_that_keeps_failing_without_a_definite_answer_has_an_unknown_outcome(self, _, failure):
+        for _ in range(3):
+            self.server.enqueue(failure)
+
+        with self.assertRaises(SeatsioException) as raised:
+            self.client(max_retries=2).url("/x").post({})
+
+        assert_that(len(self.server.requests)).is_equal_to(3)
+        assert_that(raised.exception.outcome_is_unknown).is_true()
+        assert_that(str(raised.exception.idempotency_key)).is_equal_to(self.sent_keys()[0])
+
+    def test_a_redirected_write_has_an_unknown_outcome(self):
+        self.server.enqueue(respond(302, headers={"Location": "/elsewhere"}))
+
+        with self.assertRaises(SeatsioException) as raised:
+            self.client().url("/x").post({})
+
+        assert_that(raised.exception.outcome_is_unknown).is_true()
+
+    def test_a_write_rejected_with_another_client_error_has_a_known_outcome(self):
+        self.server.enqueue(respond_error(400, "INVALID_REQUEST"))
+
+        with self.assertRaises(SeatsioException) as raised:
+            self.client().url("/x").post({})
+
+        assert_that(raised.exception.outcome_is_unknown).is_false()
+        assert_that(str(raised.exception.idempotency_key)).is_equal_to(self.sent_keys()[0])
+
+    def test_a_client_error_after_a_server_error_makes_the_outcome_known(self):
+        self.server.enqueue(respond(500))
+        self.server.enqueue(respond_error(422, "IDEMPOTENCY_KEY_REUSED"))
+
+        with self.assertRaises(SeatsioException) as raised:
+            self.client().url("/x").post({})
+
+        assert_that(raised.exception.outcome_is_unknown).is_false()
+
+    def test_rate_limiting_after_a_lost_response_keeps_the_outcome_unknown(self):
+        self.server.enqueue(reset_connection())
+        self.server.enqueue(respond(429))
+
+        with self.assertRaises(RateLimitExceededException) as raised:
+            self.client(max_retries=1).url("/x").post({})
+
+        assert_that(raised.exception.outcome_is_unknown).is_true()
+
+    def test_a_write_that_was_only_rate_limited_has_a_known_outcome(self):
+        self.server.enqueue(respond(429))
+
+        with self.assertRaises(RateLimitExceededException) as raised:
+            self.client(max_retries=0).url("/x").post({})
+
+        assert_that(raised.exception.outcome_is_unknown).is_false()
+
+    def test_a_write_that_was_never_sent_has_a_known_outcome(self):
+        client = HttpClient("http://127.0.0.1:" + str(unused_port()), "aSecretKey", None, 1, clock=self.clock)
+
+        with self.assertRaises(SeatsioException) as raised:
+            client.url("/x").post({})
+
+        assert_that(raised.exception.outcome_is_unknown).is_false()
+        assert_that(raised.exception.idempotency_key is not None).is_true()
+
+    def test_a_read_never_has_an_unknown_outcome(self):
+        self.server.enqueue(respond(500))
+
+        with self.assertRaises(SeatsioException) as raised:
+            self.client(max_retries=0).url("/x").get()
+
+        assert_that(raised.exception.outcome_is_unknown).is_false()
+        assert_that(raised.exception.idempotency_key).is_none()
+
+    def test_a_lost_response_stays_unknown_when_the_deadline_stops_the_retries(self):
+        self.server.enqueue(reset_connection())
+        for _ in range(20):
+            self.server.enqueue(respond(429, headers={"Retry-After": "30"}))
+
+        with self.assertRaises(RateLimitExceededException) as raised:
+            self.client(max_retries=100).url("/x").post({})
+
+        assert_that(raised.exception.outcome_is_unknown).is_true()

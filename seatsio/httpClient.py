@@ -93,27 +93,45 @@ class Request:
         clock = self.http_client.clock
         started_at = clock.now()
         retry_count = 0
+        outcome_is_unknown = False
         while True:
             try:
                 response = self.try_execute()
-                if not self.should_retry(response):
-                    break
-                failure = SeatsioException.from_response(self, response)
-                retry_after = retry_after_seconds(response)
             except SeatsioException as e:
-                if not is_never_sent_or_lost_response(e.cause):
-                    raise
+                if is_lost_response(e.cause):
+                    outcome_is_unknown = True
+                elif not is_never_sent(e.cause):
+                    raise self.with_outcome(e, outcome_is_unknown)
                 failure = e
                 retry_after = 0
+            else:
+                if self.is_success(response):
+                    return response
+                outcome_is_unknown = self.outcome_is_unknown_after(response, outcome_is_unknown)
+                failure = SeatsioException.from_response(self, response)
+                if not self.should_retry(response):
+                    raise self.with_outcome(failure, outcome_is_unknown)
+                retry_after = retry_after_seconds(response)
             delay = max(backoff_delay(retry_count), retry_after)
             if retry_count >= self.http_client.max_retries or retry_after > MAX_RETRY_AFTER_SECONDS \
                     or clock.now() + delay - started_at > RETRY_DEADLINE_SECONDS:
-                raise failure
+                raise self.with_outcome(failure, outcome_is_unknown)
             clock.sleep(delay)
             retry_count += 1
-        if response.status_code >= 400 or (self.is_write and response.status_code >= 300):
-            raise SeatsioException.from_response(self, response)
-        return response
+
+    def is_success(self, response):
+        return response.status_code < (300 if self.is_write else 400)
+
+    def outcome_is_unknown_after(self, response, outcome_was_unknown):
+        """A 429 says nothing about earlier attempts. A 3xx, 5xx or key in use leaves the outcome open, any other 4xx settles it."""
+        if response.status_code == 429:
+            return outcome_was_unknown
+        return response.status_code < 400 or response.status_code >= 500 or is_key_in_use(response)
+
+    def with_outcome(self, exception, outcome_is_unknown):
+        exception.idempotency_key = self.idempotency_key
+        exception._outcome_is_unknown = self.is_write and outcome_is_unknown
+        return exception
 
     def should_retry(self, response):
         return response.status_code == 429 or response.status_code >= 500 or (self.is_write and is_key_in_use(response))
@@ -142,8 +160,9 @@ class Request:
         return headers
 
 
-def is_never_sent_or_lost_response(cause):
-    return is_never_sent(cause) or isinstance(cause, (
+def is_lost_response(cause):
+    """The request was sent, but no complete response came back."""
+    return not is_never_sent(cause) and isinstance(cause, (
         requests.exceptions.ConnectionError,
         requests.exceptions.ReadTimeout,
         requests.exceptions.ChunkedEncodingError,

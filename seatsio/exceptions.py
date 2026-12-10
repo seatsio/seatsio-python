@@ -1,4 +1,14 @@
 class SeatsioException(Exception):
+    idempotency_key = None
+    """The Idempotency-Key sent with a POST or DELETE, or None for a GET."""
+
+    _outcome_is_unknown = False
+
+    @property
+    def outcome_is_unknown(self):
+        """True when a POST or DELETE may or may not have been executed. Retrying it with the same
+        idempotency key is then safe: client.with_idempotency_key(e.idempotency_key)."""
+        return self._outcome_is_unknown
 
     def __init__(self, request, response=None, cause=None):
         if (response is not None) and ("application/json" in response.headers.get("content-type", "")):
