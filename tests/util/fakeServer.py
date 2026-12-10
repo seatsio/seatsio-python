@@ -4,6 +4,8 @@ import struct
 import threading
 import time
 
+import requests
+
 
 class RecordedRequest:
 
@@ -18,7 +20,7 @@ class RecordedRequest:
 
 
 def respond(status, body="", headers=None):
-    def action(conn):
+    def action(conn, request):
         payload = body.encode("utf-8")
         all_headers = {"Content-Length": str(len(payload)), "Connection": "close"}
         all_headers.update(headers or {})
@@ -40,28 +42,28 @@ def respond_error(status, code, message="error", headers=None):
 
 
 def close_without_response():
-    def action(conn):
+    def action(conn, request):
         pass
 
     return action
 
 
 def reset_connection():
-    def action(conn):
+    def action(conn, request):
         conn.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
 
     return action
 
 
 def truncated_body():
-    def action(conn):
+    def action(conn, request):
         conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 100\r\nConnection: close\r\n\r\n{\"ok\"")
 
     return action
 
 
 def hang(seconds):
-    def action(conn):
+    def action(conn, request):
         time.sleep(seconds)
 
     return action
@@ -115,7 +117,7 @@ class FakeServer:
                 action = self.actions.pop(0) if self.actions else None
                 if action is None:
                     self.unexpected_requests += 1
-            (action or respond(599, "no response queued"))(conn)
+            (action or respond(599, "no response queued"))(conn, request)
 
     @staticmethod
     def _read_request(conn):
@@ -140,6 +142,19 @@ class FakeServer:
                 break
             body += chunk
         return RecordedRequest(method, path, headers, body.decode("utf-8"))
+
+
+def forward_to(base_url, drop_response=False):
+    """Sends the request on to base_url, and returns its response unless drop_response."""
+
+    def action(conn, request):
+        headers = {name: value for name, value in request.headers.items() if name not in ("host", "content-length")}
+        response = requests.request(request.method, base_url + request.path, headers=headers, data=request.body.encode("utf-8"))
+        if not drop_response:
+            forwarded_headers = {name: response.headers[name] for name in ("Content-Type", "Idempotency-Key-Status") if name in response.headers}
+            respond(response.status_code, response.text, forwarded_headers)(conn, request)
+
+    return action
 
 
 def unused_port():
