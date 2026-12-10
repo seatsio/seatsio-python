@@ -13,23 +13,30 @@ def handle_error(request, response):
 
 
 class HttpClient:
-    def __init__(self, base_url, secret_key, workspace_key, max_retries, timeout=10):
+    def __init__(self, base_url, secret_key, workspace_key, max_retries, timeout=10, idempotency_key=None):
         self.base_url = base_url
         self.secret_key = secret_key
         self.workspace_key = workspace_key
         self.max_retries = max_retries
         self.timeout = timeout
+        self.idempotency_key = idempotency_key
+
+    def with_idempotency_key(self, idempotency_key):
+        if not isinstance(idempotency_key, uuid.UUID) or idempotency_key.variant != uuid.RFC_4122 or idempotency_key.version != 4:
+            raise ValueError("The idempotency key must be a version 4 UUID, but was " + repr(idempotency_key))
+        return HttpClient(self.base_url, self.secret_key, self.workspace_key, self.max_retries, self.timeout, idempotency_key)
 
     def url(self, relative_url, query_params=None, **path_params):
         if query_params is None:
             query_params = {}
         return ApiResource(self.max_retries, self.secret_key, self.workspace_key, self.base_url, relative_url,
-                           query_params, self.timeout, **path_params)
+                           query_params, self.timeout, self.idempotency_key, **path_params)
 
 
 class ApiResource:
-    def __init__(self, max_retries, secret_key, workspace_key, base_url, relative_url, query_params, timeout, **path_params):
+    def __init__(self, max_retries, secret_key, workspace_key, base_url, relative_url, query_params, timeout, idempotency_key, **path_params):
         self.max_retries = max_retries
+        self.idempotency_key = idempotency_key
         self.url = self.__create_full_url(base_url, relative_url, query_params, **path_params)
         self.secret_key = secret_key
         self.workspace_key = workspace_key
@@ -54,18 +61,18 @@ class ApiResource:
 
     def post(self, body=None):
         if body is None:
-            return POST(self.max_retries, self.url, self.secret_key, self.workspace_key, self.timeout).execute()
+            return POST(self.max_retries, self.url, self.secret_key, self.workspace_key, self.timeout, self.idempotency_key).execute()
         else:
-            return POST(self.max_retries, self.url, self.secret_key, self.workspace_key, self.timeout).body(body).execute()
+            return POST(self.max_retries, self.url, self.secret_key, self.workspace_key, self.timeout, self.idempotency_key).body(body).execute()
 
     def post_empty_and_return(self, cls):
         return cls(self.post().json())
 
     def delete(self, body=None):
         if body is None:
-            return DELETE(self.max_retries, self.url, self.secret_key, self.workspace_key, self.timeout).execute()
+            return DELETE(self.max_retries, self.url, self.secret_key, self.workspace_key, self.timeout, self.idempotency_key).execute()
         else:
-            return DELETE(self.max_retries, self.url, self.secret_key, self.workspace_key, self.timeout).body(body).execute()
+            return DELETE(self.max_retries, self.url, self.secret_key, self.workspace_key, self.timeout, self.idempotency_key).body(body).execute()
 
 
 class GET:
@@ -101,9 +108,9 @@ class GET:
 
 class POST:
 
-    def __init__(self, max_retries, url, secret_key, workspace_key, timeout):
+    def __init__(self, max_retries, url, secret_key, workspace_key, timeout, idempotency_key):
         self.http_method = "POST"
-        self.idempotency_key = uuid.uuid4()
+        self.idempotency_key = idempotency_key or uuid.uuid4()
         self.max_retries = max_retries
         self.url = url
         self.secret_key = secret_key
@@ -139,9 +146,9 @@ class POST:
 
 class DELETE:
 
-    def __init__(self, max_retries, url, secret_key, workspace_key, timeout):
+    def __init__(self, max_retries, url, secret_key, workspace_key, timeout, idempotency_key):
         self.http_method = "DELETE"
-        self.idempotency_key = uuid.uuid4()
+        self.idempotency_key = idempotency_key or uuid.uuid4()
         self.max_retries = max_retries
         self.url = url
         self.secret_key = secret_key

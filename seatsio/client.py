@@ -1,3 +1,5 @@
+import copy
+
 from seatsio.charts.chartsClient import ChartsClient
 from seatsio.eventlog.eventLogClient import EventLogClient
 from seatsio.events.eventsClient import EventsClient
@@ -14,6 +16,16 @@ class Client:
         base_url = region.url
         self.base_url = base_url
         self.http_client = HttpClient(base_url, secret_key, workspace_key, max_retries)
+        self.__use(self.http_client)
+
+    def with_idempotency_key(self, idempotency_key):
+        """Returns a client that sends idempotency_key, a version 4 UUID, with every POST and DELETE."""
+        client = copy.copy(self)
+        client.__use(self.http_client.with_idempotency_key(idempotency_key))
+        return client
+
+    def __use(self, http_client):
+        self.http_client = http_client
         self.charts = ChartsClient(self.http_client)
         self.events = EventsClient(self.http_client)
         self.seasons = SeasonsClient(self.http_client, self)
