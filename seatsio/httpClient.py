@@ -1,3 +1,4 @@
+import random
 import time
 import uuid
 from urllib.parse import quote, urlencode
@@ -7,6 +8,10 @@ import requests
 from urllib3.exceptions import NewConnectionError
 
 from seatsio.exceptions import SeatsioException
+
+
+MAX_RETRY_AFTER_SECONDS = 30
+RETRY_DEADLINE_SECONDS = 5 * 60
 
 
 class RetryClock:
@@ -86,16 +91,25 @@ class Request:
 
     def execute(self):
         clock = self.http_client.clock
+        started_at = clock.now()
         retry_count = 0
         while True:
             try:
                 response = self.try_execute()
-                if not self.should_retry(response) or retry_count >= self.http_client.max_retries:
+                if not self.should_retry(response):
                     break
+                failure = SeatsioException.from_response(self, response)
+                retry_after = retry_after_seconds(response)
             except SeatsioException as e:
-                if not is_never_sent_or_lost_response(e.cause) or retry_count >= self.http_client.max_retries:
+                if not is_never_sent_or_lost_response(e.cause):
                     raise
-            clock.sleep((2 ** (retry_count + 2)) / 10.0)
+                failure = e
+                retry_after = 0
+            delay = max(backoff_delay(retry_count), retry_after)
+            if retry_count >= self.http_client.max_retries or retry_after > MAX_RETRY_AFTER_SECONDS \
+                    or clock.now() + delay - started_at > RETRY_DEADLINE_SECONDS:
+                raise failure
+            clock.sleep(delay)
             retry_count += 1
         if response.status_code >= 400 or (self.is_write and response.status_code >= 300):
             raise SeatsioException.from_response(self, response)
@@ -157,3 +171,15 @@ def error_codes(response):
         return []
     errors = (body.get("errors") if isinstance(body, dict) else None) or []
     return [error.get("code") for error in errors if isinstance(error, dict)]
+
+
+def backoff_delay(retry_count):
+    full_delay = (2 ** (retry_count + 2)) / 10.0
+    return random.uniform(full_delay / 2, full_delay)
+
+
+def retry_after_seconds(response):
+    try:
+        return max(int(response.headers.get("Retry-After", "0")), 0)
+    except ValueError:
+        return 0

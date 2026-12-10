@@ -3,7 +3,7 @@ import unittest
 from parameterized import parameterized
 import uuid
 
-from seatsio.exceptions import SeatsioException
+from seatsio.exceptions import SeatsioException, RateLimitExceededException
 from seatsio.httpClient import HttpClient
 from tests.util.asserts import assert_that
 from tests.util.fakeClock import FakeClock
@@ -169,3 +169,73 @@ class RetryTest(unittest.TestCase):
             self.client().url("/x").post({})
 
         assert_that(len(self.server.requests)).is_equal_to(1)
+
+    def test_backoff_delays_are_jittered_within_half_and_full_exponential_delay(self):
+        for _ in range(10):
+            for _ in range(5):
+                self.server.enqueue(respond(500))
+            self.server.enqueue(respond_json(200, {}))
+            self.client().url("/x").get()
+
+        full_delays = [0.4, 0.8, 1.6, 3.2, 6.4] * 10
+        for delay, full_delay in zip(self.clock.sleeps, full_delays):
+            assert_that(full_delay / 2 <= delay <= full_delay).is_true()
+        assert_that(self.clock.sleeps).is_not_equal_to(full_delays)
+
+    def test_retry_after_is_honored(self):
+        self.server.enqueue(respond(429, headers={"Retry-After": "7"}))
+        self.server.enqueue(respond_json(200, {}))
+
+        self.client().url("/x").post({})
+
+        assert_that(len(self.clock.sleeps)).is_equal_to(1)
+        assert_that(self.clock.sleeps[0] >= 7).is_true()
+
+    def test_a_retry_after_of_more_than_30_seconds_is_not_waited_for(self):
+        self.server.enqueue(respond(429, headers={"Retry-After": "31"}))
+
+        with self.assertRaises(RateLimitExceededException):
+            self.client().url("/x").post({})
+
+        assert_that(self.clock.sleeps).is_equal_to([])
+
+    def test_rate_limiting_gives_up_after_max_retries(self):
+        for _ in range(4):
+            self.server.enqueue(respond(429))
+
+        with self.assertRaises(RateLimitExceededException):
+            self.client(max_retries=3).url("/x").post({})
+
+        assert_that(len(self.server.requests)).is_equal_to(4)
+
+    @parameterized.expand([
+        ("server error", respond(500)),
+        ("rate limited", respond(429)),
+        ("key in use", respond_error(409, "IDEMPOTENCY_KEY_IN_USE")),
+        ("lost response", reset_connection()),
+    ])
+    def test_max_retries_0_turns_off_retries(self, _, failure):
+        self.server.enqueue(failure)
+
+        with self.assertRaises(SeatsioException):
+            self.client(max_retries=0).url("/x").post({})
+
+        assert_that(len(self.server.requests)).is_equal_to(1)
+
+    def test_max_retries_0_turns_off_retries_of_a_request_that_was_never_sent(self):
+        client = HttpClient("http://127.0.0.1:" + str(unused_port()), "aSecretKey", None, 0, clock=self.clock)
+
+        with self.assertRaises(SeatsioException):
+            client.url("/x").post({})
+
+        assert_that(self.clock.sleeps).is_equal_to([])
+
+    def test_no_retry_starts_more_than_5_minutes_after_the_call_started(self):
+        for _ in range(20):
+            self.server.enqueue(respond(429, headers={"Retry-After": "30"}))
+
+        with self.assertRaises(RateLimitExceededException):
+            self.client(max_retries=100).url("/x").post({})
+
+        assert_that(sum(self.clock.sleeps) <= 300).is_true()
+        assert_that(len(self.server.requests)).is_between(9, 11)
