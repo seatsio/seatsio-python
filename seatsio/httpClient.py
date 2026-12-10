@@ -117,7 +117,7 @@ class POST:
 
     def execute(self):
         response = retry(self.try_execute, self.max_retries)
-        if response.status_code >= 400:
+        if response.status_code >= 300:
             handle_error(self, response)
         else:
             return response
@@ -130,7 +130,8 @@ class POST:
                 auth=(self.secret_key, ''),
                 headers=(write_headers(self.workspace_key, self.idempotency_key)),
                 data=json,
-                timeout=self.timeout
+                timeout=self.timeout,
+                allow_redirects=False
             )
         except Exception as cause:
             raise SeatsioException(self, cause=cause)
@@ -154,7 +155,7 @@ class DELETE:
 
     def execute(self):
         response = retry(self.try_execute, self.max_retries)
-        if response.status_code >= 400:
+        if response.status_code >= 300:
             handle_error(self, response)
         else:
             return response
@@ -167,7 +168,8 @@ class DELETE:
                 auth=(self.secret_key, ''),
                 headers=(write_headers(self.workspace_key, self.idempotency_key)),
                 data=json,
-                timeout=self.timeout
+                timeout=self.timeout,
+                allow_redirects=False
             )
         except Exception as cause:
             raise SeatsioException(self, cause=cause)
