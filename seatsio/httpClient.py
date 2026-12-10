@@ -4,45 +4,50 @@ from urllib.parse import quote, urlencode
 
 import jsonpickle
 import requests
+from urllib3.exceptions import NewConnectionError
 
-from seatsio.exceptions import SeatsioException, RateLimitExceededException
+from seatsio.exceptions import SeatsioException
 
 
-def handle_error(request, response):
-    raise SeatsioException.from_response(request, response)
+class RetryClock:
+
+    @staticmethod
+    def now():
+        return time.monotonic()
+
+    @staticmethod
+    def sleep(seconds):
+        time.sleep(seconds)
 
 
 class HttpClient:
-    def __init__(self, base_url, secret_key, workspace_key, max_retries, timeout=10, idempotency_key=None):
+    def __init__(self, base_url, secret_key, workspace_key, max_retries, timeout=10, idempotency_key=None, clock=None):
         self.base_url = base_url
         self.secret_key = secret_key
         self.workspace_key = workspace_key
         self.max_retries = max_retries
         self.timeout = timeout
         self.idempotency_key = idempotency_key
+        self.clock = clock or RetryClock()
 
     def with_idempotency_key(self, idempotency_key):
         if not isinstance(idempotency_key, uuid.UUID) or idempotency_key.variant != uuid.RFC_4122 or idempotency_key.version != 4:
             raise ValueError("The idempotency key must be a version 4 UUID, but was " + repr(idempotency_key))
-        return HttpClient(self.base_url, self.secret_key, self.workspace_key, self.max_retries, self.timeout, idempotency_key)
+        return HttpClient(self.base_url, self.secret_key, self.workspace_key, self.max_retries, self.timeout, idempotency_key, self.clock)
 
     def url(self, relative_url, query_params=None, **path_params):
         if query_params is None:
             query_params = {}
-        return ApiResource(self.max_retries, self.secret_key, self.workspace_key, self.base_url, relative_url,
-                           query_params, self.timeout, self.idempotency_key, **path_params)
+        return ApiResource(self, relative_url, query_params, **path_params)
 
 
 class ApiResource:
-    def __init__(self, max_retries, secret_key, workspace_key, base_url, relative_url, query_params, timeout, idempotency_key, **path_params):
-        self.max_retries = max_retries
-        self.idempotency_key = idempotency_key
-        self.url = self.__create_full_url(base_url, relative_url, query_params, **path_params)
-        self.secret_key = secret_key
-        self.workspace_key = workspace_key
-        self.timeout = timeout
+    def __init__(self, http_client, relative_url, query_params, **path_params):
+        self.http_client = http_client
+        self.url = self.__create_full_url(http_client.base_url, relative_url, query_params, **path_params)
 
-    def __create_full_url(self, base_url, relative_url, query_params, **path_params):
+    @staticmethod
+    def __create_full_url(base_url, relative_url, query_params, **path_params):
         for key in path_params:
             path_params[key] = quote(str(path_params[key]), safe='')
         full_url = base_url + relative_url.format(**path_params)
@@ -51,157 +56,92 @@ class ApiResource:
         return full_url
 
     def get(self):
-        return GET(self.max_retries, self.url, self.secret_key, self.workspace_key, self.timeout).execute()
+        return Request("GET", self.url, self.http_client).execute().json()
 
     def get_raw(self):
-        return GET(self.max_retries, self.url, self.secret_key, self.workspace_key, self.timeout).execute_raw()
+        return Request("GET", self.url, self.http_client).execute().content
 
     def get_as(self, cls):
         return cls(self.get())
 
     def post(self, body=None):
-        if body is None:
-            return POST(self.max_retries, self.url, self.secret_key, self.workspace_key, self.timeout, self.idempotency_key).execute()
-        else:
-            return POST(self.max_retries, self.url, self.secret_key, self.workspace_key, self.timeout, self.idempotency_key).body(body).execute()
+        return Request("POST", self.url, self.http_client, body).execute()
 
     def post_empty_and_return(self, cls):
         return cls(self.post().json())
 
     def delete(self, body=None):
-        if body is None:
-            return DELETE(self.max_retries, self.url, self.secret_key, self.workspace_key, self.timeout, self.idempotency_key).execute()
-        else:
-            return DELETE(self.max_retries, self.url, self.secret_key, self.workspace_key, self.timeout, self.idempotency_key).body(body).execute()
+        return Request("DELETE", self.url, self.http_client, body).execute()
 
 
-class GET:
+class Request:
 
-    def __init__(self, max_retries, url, secret_key, workspace_key, timeout):
-        self.http_method = "GET"
-        self.max_retries = max_retries
+    def __init__(self, http_method, url, http_client, body=None):
+        self.http_method = http_method
         self.url = url
-        self.secret_key = secret_key
-        self.workspace_key = workspace_key
-        self.timeout = timeout
-
-    def execute(self):
-        response = retry(self.try_execute, self.max_retries)
-        if response.status_code >= 400:
-            handle_error(self, response)
-        else:
-            return response.json()
-
-    def execute_raw(self):
-        response = retry(self.try_execute, self.max_retries)
-        if response.status_code >= 400:
-            handle_error(self, response)
-        else:
-            return response.content
-
-    def try_execute(self):
-        try:
-            return requests.get(self.url, auth=(self.secret_key, ''), headers=(common_headers(self.workspace_key)), timeout=self.timeout)
-        except Exception as cause:
-            raise SeatsioException(self, cause=cause)
-
-
-class POST:
-
-    def __init__(self, max_retries, url, secret_key, workspace_key, timeout, idempotency_key):
-        self.http_method = "POST"
-        self.idempotency_key = idempotency_key or uuid.uuid4()
-        self.max_retries = max_retries
-        self.url = url
-        self.secret_key = secret_key
-        self.workspace_key = workspace_key
-        self.timeout = timeout
-        self.body_object = None
-
-    def body(self, body):
+        self.http_client = http_client
         self.body_object = body
-        return self
+        self.is_write = http_method in ("POST", "DELETE")
+        self.idempotency_key = (http_client.idempotency_key or uuid.uuid4()) if self.is_write else None
 
     def execute(self):
-        response = retry(self.try_execute, self.max_retries)
-        if response.status_code >= 300:
-            handle_error(self, response)
-        else:
-            return response
-
-    def try_execute(self):
-        try:
-            json = jsonpickle.encode(self.body_object, unpicklable=False)
-            return requests.post(
-                url=self.url,
-                auth=(self.secret_key, ''),
-                headers=(write_headers(self.workspace_key, self.idempotency_key)),
-                data=json,
-                timeout=self.timeout,
-                allow_redirects=False
-            )
-        except Exception as cause:
-            raise SeatsioException(self, cause=cause)
-
-
-class DELETE:
-
-    def __init__(self, max_retries, url, secret_key, workspace_key, timeout, idempotency_key):
-        self.http_method = "DELETE"
-        self.idempotency_key = idempotency_key or uuid.uuid4()
-        self.max_retries = max_retries
-        self.url = url
-        self.secret_key = secret_key
-        self.workspace_key = workspace_key
-        self.timeout = timeout
-        self.body_object = None
-
-    def body(self, body):
-        self.body_object = body
-        return self
-
-    def execute(self):
-        response = retry(self.try_execute, self.max_retries)
-        if response.status_code >= 300:
-            handle_error(self, response)
-        else:
-            return response
-
-    def try_execute(self):
-        try:
-            json = jsonpickle.encode(self.body_object, unpicklable=False)
-            return requests.delete(
-                self.url,
-                auth=(self.secret_key, ''),
-                headers=(write_headers(self.workspace_key, self.idempotency_key)),
-                data=json,
-                timeout=self.timeout,
-                allow_redirects=False
-            )
-        except Exception as cause:
-            raise SeatsioException(self, cause=cause)
-
-
-def common_headers(workspace_key):
-    return {
-        'X-Workspace-Key': str(workspace_key) if workspace_key else None,
-        'X-Client-Lib': 'python'
-    }
-
-
-def write_headers(workspace_key, idempotency_key):
-    headers = common_headers(workspace_key)
-    headers['Idempotency-Key'] = str(idempotency_key)
-    return headers
-
-
-def retry(fn, max_retries):
-    retry_count = 0
-    while True:
-        response = fn()
-        if response.status_code != 429 or retry_count >= max_retries:
-            return response
-        else:
-            wait_time = (2 ** (retry_count + 2)) / 10.0
-            time.sleep(wait_time)
+        clock = self.http_client.clock
+        retry_count = 0
+        while True:
+            try:
+                response = self.try_execute()
+                if not self.should_retry(response) or retry_count >= self.http_client.max_retries:
+                    break
+            except SeatsioException as e:
+                if not is_never_sent_or_lost_response(e.cause) or retry_count >= self.http_client.max_retries:
+                    raise
+            clock.sleep((2 ** (retry_count + 2)) / 10.0)
             retry_count += 1
+        if response.status_code >= 400 or (self.is_write and response.status_code >= 300):
+            raise SeatsioException.from_response(self, response)
+        return response
+
+    @staticmethod
+    def should_retry(response):
+        return response.status_code == 429 or response.status_code >= 500
+
+    def try_execute(self):
+        try:
+            return requests.request(
+                self.http_method,
+                self.url,
+                auth=(self.http_client.secret_key, ''),
+                headers=self.headers(),
+                data=jsonpickle.encode(self.body_object, unpicklable=False) if self.is_write else None,
+                timeout=self.http_client.timeout,
+                allow_redirects=not self.is_write
+            )
+        except Exception as cause:
+            raise SeatsioException(self, cause=cause)
+
+    def headers(self):
+        headers = {
+            'X-Workspace-Key': str(self.http_client.workspace_key) if self.http_client.workspace_key else None,
+            'X-Client-Lib': 'python'
+        }
+        if self.idempotency_key:
+            headers['Idempotency-Key'] = str(self.idempotency_key)
+        return headers
+
+
+def is_never_sent_or_lost_response(cause):
+    return is_never_sent(cause) or isinstance(cause, (
+        requests.exceptions.ConnectionError,
+        requests.exceptions.ReadTimeout,
+        requests.exceptions.ChunkedEncodingError,
+        requests.exceptions.ContentDecodingError
+    ))
+
+
+def is_never_sent(cause):
+    """Connection refused, connect timeout, DNS failure or TLS handshake failure: the server never saw the request."""
+    if isinstance(cause, (requests.exceptions.ConnectTimeout, requests.exceptions.SSLError)):
+        return True
+    if isinstance(cause, requests.exceptions.ConnectionError) and cause.args:
+        return isinstance(getattr(cause.args[0], "reason", None), NewConnectionError)
+    return False

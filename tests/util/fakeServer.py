@@ -80,6 +80,7 @@ class FakeServer:
         self._socket.listen(16)
         self._socket.settimeout(0.1)
         self.port = self._socket.getsockname()[1]
+        self._lock = threading.Lock()
         self._running = True
         self._thread = threading.Thread(target=self._serve, daemon=True)
         self._thread.start()
@@ -102,16 +103,19 @@ class FakeServer:
                 conn, _ = self._socket.accept()
             except socket.timeout:
                 continue
-            with conn:
-                request = self._read_request(conn)
-                if request is None:
-                    continue
+            threading.Thread(target=self._handle, args=(conn,), daemon=True).start()
+
+    def _handle(self, conn):
+        with conn:
+            request = self._read_request(conn)
+            if request is None:
+                return
+            with self._lock:
                 self.requests.append(request)
-                if self.actions:
-                    self.actions.pop(0)(conn)
-                else:
+                action = self.actions.pop(0) if self.actions else None
+                if action is None:
                     self.unexpected_requests += 1
-                    respond(599, "no response queued")(conn)
+            (action or respond(599, "no response queued"))(conn)
 
     @staticmethod
     def _read_request(conn):

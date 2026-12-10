@@ -1,23 +1,28 @@
 import unittest
+
+from parameterized import parameterized
 import uuid
 
 from seatsio.exceptions import SeatsioException
 from seatsio.httpClient import HttpClient
 from tests.util.asserts import assert_that
-from tests.util.fakeServer import FakeServer, respond, respond_json, reset_connection
+from tests.util.fakeClock import FakeClock
+from tests.util.fakeServer import FakeServer, respond, respond_json, respond_error, reset_connection, \
+    close_without_response, truncated_body, hang, unused_port
 
 
 class RetryTest(unittest.TestCase):
 
     def setUp(self):
         self.server = FakeServer()
+        self.clock = FakeClock()
 
     def tearDown(self):
         self.server.close()
         assert_that(self.server.unexpected_requests).is_equal_to(0)
 
     def client(self, max_retries=5):
-        return HttpClient(self.server.url, "aSecretKey", None, max_retries)
+        return HttpClient(self.server.url, "aSecretKey", None, max_retries, clock=self.clock)
 
     def sent_keys(self):
         return [r.header("Idempotency-Key") for r in self.server.requests]
@@ -72,3 +77,71 @@ class RetryTest(unittest.TestCase):
             self.client(max_retries=0).url("/x").post({})
 
         assert_that(len(self.server.requests)).is_equal_to(1)
+
+    def test_a_server_error_on_a_write_is_retried_with_the_same_key(self):
+        self.server.enqueue(respond_error(503, "SERVICE_UNAVAILABLE"))
+        self.server.enqueue(respond_json(200, {"ok": True}))
+
+        response = self.client().url("/x").post({})
+
+        assert_that(response.json()).is_equal_to({"ok": True})
+        keys = self.sent_keys()
+        assert_that(len(keys)).is_equal_to(2)
+        assert_that(keys[1]).is_equal_to(keys[0])
+
+    def test_a_server_error_on_a_read_is_retried(self):
+        self.server.enqueue(respond(500))
+        self.server.enqueue(respond_json(200, {"ok": True}))
+
+        assert_that(self.client().url("/x").get()).is_equal_to({"ok": True})
+
+    @parameterized.expand(["GET", "POST", "DELETE"])
+    def test_a_request_that_was_never_sent_is_retried(self, method):
+        port = unused_port()
+        late_servers = []
+
+        def start_server():
+            if not late_servers:
+                late_servers.append(FakeServer(port))
+                late_servers[0].enqueue(respond_json(200, {}))
+
+        self.clock.on_sleep = start_server
+        client = HttpClient("http://127.0.0.1:" + str(port), "aSecretKey", None, 5, clock=self.clock)
+        try:
+            self.call(client, method)
+            assert_that(len(late_servers[0].requests)).is_equal_to(1)
+        finally:
+            for server in late_servers:
+                server.close()
+
+    @parameterized.expand([
+        ("connection closed", close_without_response()),
+        ("connection reset", reset_connection()),
+        ("truncated body", truncated_body()),
+        ("read timeout", hang(1)),
+    ])
+    def test_a_lost_response_to_a_write_is_retried_with_the_same_key(self, _, lost_response):
+        self.server.enqueue(lost_response)
+        self.server.enqueue(respond_json(200, {}))
+
+        HttpClient(self.server.url, "aSecretKey", None, 5, timeout=0.3, clock=self.clock).url("/x").post({})
+
+        keys = self.sent_keys()
+        assert_that(len(keys)).is_equal_to(2)
+        assert_that(keys[1]).is_equal_to(keys[0])
+
+    def test_a_lost_response_to_a_read_is_retried(self):
+        self.server.enqueue(reset_connection())
+        self.server.enqueue(respond_json(200, {"ok": True}))
+
+        assert_that(self.client().url("/x").get()).is_equal_to({"ok": True})
+
+    @staticmethod
+    def call(client, method):
+        resource = client.url("/x")
+        if method == "GET":
+            return resource.get()
+        elif method == "POST":
+            return resource.post({})
+        else:
+            return resource.delete()
