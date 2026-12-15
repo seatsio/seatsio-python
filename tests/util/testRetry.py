@@ -373,10 +373,10 @@ class RetryTest(unittest.TestCase):
         self.server.enqueue(respond(429))
         self.server.enqueue(respond_json(200, {}))
 
-        self.client().url("/x").post({})
+        with mock.patch("seatsio.httpClient.random.uniform", side_effect=lambda shortest, longest: longest):
+            self.client().url("/x").post({})
 
-        assert_that(self.clock.sleeps[:2]).is_equal_to([30, 29])
-        assert_that(self.clock.sleeps[2]).is_equal_to(1)
+        assert_that(self.clock.sleeps).is_equal_to([30, 29, 1])
 
     @parameterized.expand([
         ("server error", executed_server_error()),
