@@ -1,4 +1,3 @@
-import json
 
 from munch import munchify
 
@@ -134,11 +133,11 @@ class ChartsClient(ListableObjectsClient):
 
     def validate_published_version(self, key):
         response = self.http_client.url("/charts/{key}/version/published/actions/validate", key=key).post()
-        return ChartValidation(json.loads(response.text))
+        return ChartValidation(response.json())
 
     def validate_draft_version(self, key):
         response = self.http_client.url("/charts/{key}/version/draft/actions/validate", key=key).post()
-        return ChartValidation(json.loads(response.text))
+        return ChartValidation(response.json())
 
     def list_expand_params(self, expand_events, expand_validation, expand_venue_type, expand_zones):
         result = []

@@ -102,7 +102,7 @@ class Request:
                 retry_after = 0
             else:
                 if self.is_success(response):
-                    return response
+                    return WriteResponse(self, response) if self.is_write else response
                 outcome_is_unknown = self.outcome_is_unknown_after(response, outcome_is_unknown)
                 failure = SeatsioException.from_response(self, response)
                 if not self.should_retry(response):
@@ -172,6 +172,22 @@ class Request:
         if self.idempotency_key:
             headers['Idempotency-Key'] = str(self.idempotency_key)
         return headers
+
+
+class WriteResponse:
+
+    def __init__(self, request, response):
+        self._request = request
+        self._response = response
+
+    def json(self, **kwargs):
+        try:
+            return self._response.json(**kwargs)
+        except ValueError as cause:
+            raise self._request.with_outcome(SeatsioException(self._request, cause=cause), True)
+
+    def __getattr__(self, name):
+        return getattr(self._response, name)
 
 
 def is_lost_response(cause):
