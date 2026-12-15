@@ -252,6 +252,19 @@ class RetryTest(unittest.TestCase):
         else:
             return resource.delete()
 
+    @parameterized.expand([
+        ("html", "<html>conflict</html>", "text/html"),
+        ("not json, labelled json", "<html>conflict</html>", "application/json"),
+        ("null", "null", "application/json"),
+    ])
+    def test_a_conflict_whose_body_is_not_a_json_object_is_raised_without_a_retry(self, _, body, content_type):
+        self.server.enqueue(respond(409, body, headers={"Content-Type": content_type}))
+
+        with self.assertRaises(SeatsioException):
+            self.client().url("/x").post({})
+
+        assert_that(len(self.server.requests)).is_equal_to(1)
+
     def test_a_key_in_use_is_retried_with_the_same_key(self):
         self.server.enqueue(respond_error(409, "IDEMPOTENCY_KEY_IN_USE"))
         self.server.enqueue(respond_json(200, {}))
@@ -302,6 +315,20 @@ class RetryTest(unittest.TestCase):
         assert_that(len(self.server.requests)).is_equal_to(2)
         assert_that(len(self.clock.sleeps)).is_equal_to(1)
         assert_that(self.clock.sleeps[0] >= 7).is_true()
+
+    @parameterized.expand([
+        ("an HTTP date", "Wed, 21 Oct 2026 07:28:00 GMT"),
+        ("negative", "-5"),
+    ])
+    def test_a_retry_after_that_is_not_a_number_of_seconds_falls_back_to_the_backoff(self, _, retry_after):
+        self.server.enqueue(respond(429, headers={"Retry-After": retry_after}))
+        self.server.enqueue(respond_json(200, {}))
+
+        self.client().url("/x").post({})
+
+        assert_that(len(self.server.requests)).is_equal_to(2)
+        assert_that(len(self.clock.sleeps)).is_equal_to(1)
+        assert_that(self.clock.sleeps[0] <= 0.4).is_true()
 
     def test_a_retry_after_of_more_than_30_seconds_on_rate_limiting_is_not_waited_for(self):
         self.server.enqueue(respond(429, headers={"Retry-After": "31"}))
