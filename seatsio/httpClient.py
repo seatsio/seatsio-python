@@ -141,9 +141,7 @@ class Request:
         return unknown or (outcome_was_unknown and key_status(response) == "ignored")
 
     def with_outcome(self, exception, outcome_is_unknown):
-        exception.idempotency_key = self.idempotency_key
-        exception._outcome_is_unknown = self.is_write and outcome_is_unknown
-        return exception
+        return exception.with_outcome(self.idempotency_key, self.is_write and outcome_is_unknown)
 
     def should_retry(self, response):
         if response.status_code == 429 or (self.is_write and is_key_in_use(response)):

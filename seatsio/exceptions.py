@@ -19,6 +19,11 @@ class SeatsioException(Exception):
             self.message = "Error while executing " + request.http_method + " " + request.url
         super(SeatsioException, self).__init__(self.message)
 
+    def with_outcome(self, idempotency_key, outcome_is_unknown):
+        self.idempotency_key = idempotency_key
+        self._outcome_is_unknown = outcome_is_unknown
+        return self
+
     @staticmethod
     def __json_body(response):
         if response is None or "application/json" not in response.headers.get("content-type", ""):
