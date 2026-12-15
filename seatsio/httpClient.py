@@ -12,6 +12,7 @@ from seatsio.exceptions import SeatsioException
 
 MAX_RETRY_AFTER_SECONDS = 30
 RETRY_DEADLINE_SECONDS = 5 * 60
+STATUSES_ANSWERED_BEFORE_THE_WRITE = (401, 403, 407, 429)
 
 
 class RetryClock:
@@ -116,10 +117,10 @@ class Request:
         return response.status_code < (300 if self.is_write else 400)
 
     def outcome_is_unknown_after(self, response, outcome_was_unknown):
-        """A 429 says nothing about earlier attempts. A 3xx, 5xx or key in use leaves the outcome open, any other 4xx settles it."""
-        if response.status_code == 429:
+        if response.status_code in STATUSES_ANSWERED_BEFORE_THE_WRITE:
             return outcome_was_unknown
-        return response.status_code < 400 or response.status_code >= 500 or is_key_in_use(response)
+        unknown = response.status_code < 400 or response.status_code >= 500 or is_key_in_use(response)
+        return unknown or (outcome_was_unknown and key_status(response) == "ignored")
 
     def with_outcome(self, exception, outcome_is_unknown):
         exception.idempotency_key = self.idempotency_key

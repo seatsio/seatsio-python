@@ -317,6 +317,33 @@ class RetryTest(unittest.TestCase):
 
         assert_that(raised.exception.outcome_is_unknown).is_false()
 
+    def test_a_client_error_from_a_server_that_ignored_the_key_keeps_the_outcome_unknown(self):
+        self.server.enqueue(executed_server_error())
+        self.server.enqueue(respond_error(400, "INVALID_REQUEST", headers={"Idempotency-Key-Status": "ignored"}))
+
+        with self.assertRaises(SeatsioException) as raised:
+            self.client().url("/x").post({})
+
+        assert_that(raised.exception.outcome_is_unknown).is_true()
+
+    @parameterized.expand([("unauthorized", 401), ("forbidden", 403), ("proxy authentication required", 407)])
+    def test_an_authentication_error_after_a_server_error_keeps_the_outcome_unknown(self, _, status):
+        self.server.enqueue(executed_server_error())
+        self.server.enqueue(respond(status))
+
+        with self.assertRaises(SeatsioException) as raised:
+            self.client().url("/x").post({})
+
+        assert_that(raised.exception.outcome_is_unknown).is_true()
+
+    def test_a_write_that_was_only_refused_authentication_has_a_known_outcome(self):
+        self.server.enqueue(respond(401))
+
+        with self.assertRaises(SeatsioException) as raised:
+            self.client().url("/x").post({})
+
+        assert_that(raised.exception.outcome_is_unknown).is_false()
+
     def test_rate_limiting_after_a_server_error_keeps_the_outcome_unknown(self):
         self.server.enqueue(executed_server_error())
         self.server.enqueue(respond(429))
