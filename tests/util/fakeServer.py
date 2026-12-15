@@ -1,10 +1,31 @@
+import atexit
 import json
+import os
+import shutil
 import socket
+import ssl
 import struct
+import subprocess
+import tempfile
 import threading
 import time
 
 import requests
+
+TLS_DIRECTORY = tempfile.mkdtemp(prefix="seatsio-fake-server-tls-")
+atexit.register(shutil.rmtree, TLS_DIRECTORY, True)
+TLS_CERTIFICATE = os.path.join(TLS_DIRECTORY, "cert.pem")
+TLS_KEY = os.path.join(TLS_DIRECTORY, "key.pem")
+
+
+def ensure_tls_certificate():
+    if os.path.exists(TLS_CERTIFICATE):
+        return
+    subprocess.run([
+        "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+        "-keyout", TLS_KEY, "-out", TLS_CERTIFICATE, "-days", "1",
+        "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1",
+    ], check=True, capture_output=True)
 
 
 class RecordedRequest:
@@ -62,6 +83,14 @@ def truncated_body():
     return action
 
 
+def bad_tls_record():
+    def action(conn, request):
+        with socket.socket(fileno=os.dup(conn.fileno())) as raw:
+            raw.sendall(b"\x17\x03\x03\x00\x20" + os.urandom(32))
+
+    return action
+
+
 def hang(seconds):
     def action(conn, request):
         time.sleep(seconds)
@@ -72,8 +101,9 @@ def hang(seconds):
 class FakeServer:
     """A tiny HTTP server that answers each request with the next queued action, and records what it received."""
 
-    def __init__(self, port=0):
+    def __init__(self, port=0, tls=False):
         self.requests = []
+        self._tls_context = self._server_tls_context() if tls else None
         self.actions = []
         self.unexpected_requests = 0
         self._socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -89,7 +119,7 @@ class FakeServer:
 
     @property
     def url(self):
-        return "http://127.0.0.1:" + str(self.port)
+        return ("https" if self._tls_context else "http") + "://127.0.0.1:" + str(self.port)
 
     def enqueue(self, action):
         self.actions.append(action)
@@ -107,7 +137,20 @@ class FakeServer:
                 continue
             threading.Thread(target=self._handle, args=(conn,), daemon=True).start()
 
+    @staticmethod
+    def _server_tls_context():
+        ensure_tls_certificate()
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(TLS_CERTIFICATE, TLS_KEY)
+        return context
+
     def _handle(self, conn):
+        if self._tls_context:
+            try:
+                conn = self._tls_context.wrap_socket(conn, server_side=True)
+            except (ssl.SSLError, OSError):
+                conn.close()
+                return
         with conn:
             request = self._read_request(conn)
             if request is None:

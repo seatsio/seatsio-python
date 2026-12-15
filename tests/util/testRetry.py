@@ -1,4 +1,6 @@
+import os
 import unittest
+from unittest import mock
 
 from parameterized import parameterized
 import uuid
@@ -8,7 +10,7 @@ from seatsio.httpClient import HttpClient
 from tests.util.asserts import assert_that
 from tests.util.fakeClock import FakeClock
 from tests.util.fakeServer import FakeServer, respond, respond_json, respond_error, reset_connection, \
-    close_without_response, truncated_body, hang, unused_port
+    close_without_response, truncated_body, hang, unused_port, bad_tls_record, TLS_CERTIFICATE
 
 
 def executed_server_error(status=500):
@@ -171,6 +173,54 @@ class RetryTest(unittest.TestCase):
 
         assert_that(len(self.server.requests)).is_equal_to(1)
         assert_that(self.clock.sleeps).is_equal_to([])
+
+    def tls_server(self):
+        server = FakeServer(tls=True)
+        self.addCleanup(server.close)
+        return server
+
+    @staticmethod
+    def trusting_the_tls_server():
+        return mock.patch.dict(os.environ, {"REQUESTS_CA_BUNDLE": TLS_CERTIFICATE})
+
+    @parameterized.expand([
+        ("an untrusted certificate", "127.0.0.1", False),
+        ("a certificate for another host", "localhost", True),
+    ])
+    def test_a_write_that_failed_certificate_verification_was_never_sent_and_is_retried(self, _, host, trusted):
+        server = self.tls_server()
+        url = "https://" + host + ":" + str(server.port)
+
+        with mock.patch.dict(os.environ, {"REQUESTS_CA_BUNDLE": TLS_CERTIFICATE} if trusted else {}), \
+                self.assertRaises(SeatsioException) as raised:
+            HttpClient(url, "aSecretKey", None, 2, clock=self.clock).url("/x").post({})
+
+        assert_that(server.requests).is_equal_to([])
+        assert_that(len(self.clock.sleeps)).is_equal_to(2)
+        assert_that(raised.exception.outcome_is_unknown).is_false()
+
+    def test_a_tls_error_after_the_handshake_on_a_write_is_not_retried_and_has_an_unknown_outcome(self):
+        server = self.tls_server()
+        server.enqueue(bad_tls_record())
+
+        with self.trusting_the_tls_server(), self.assertRaises(SeatsioException) as raised:
+            HttpClient(server.url, "aSecretKey", None, 5, clock=self.clock).url("/x").post({})
+
+        assert_that(len(server.requests)).is_equal_to(1)
+        assert_that(raised.exception.outcome_is_unknown).is_true()
+        assert_that(self.clock.sleeps).is_equal_to([])
+
+    def test_a_tls_error_after_the_handshake_on_a_read_is_retried(self):
+        server = self.tls_server()
+        server.enqueue(bad_tls_record())
+        server.enqueue(respond_json(200, {"ok": True}))
+
+        with self.trusting_the_tls_server():
+            result = HttpClient(server.url, "aSecretKey", None, 5, clock=self.clock).url("/x").get()
+
+        assert_that(result).is_equal_to({"ok": True})
+        assert_that(len(server.requests)).is_equal_to(2)
+        assert_that(len(self.clock.sleeps)).is_equal_to(1)
 
     @staticmethod
     def call(client, method):

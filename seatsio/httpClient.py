@@ -1,4 +1,5 @@
 import random
+import ssl
 import time
 import uuid
 from urllib.parse import quote, urlencode
@@ -6,6 +7,10 @@ from urllib.parse import quote, urlencode
 import jsonpickle
 import requests
 from urllib3.exceptions import NewConnectionError
+try:
+    from urllib3.util.ssl_match_hostname import CertificateError
+except ImportError:
+    from ssl import CertificateError
 
 from seatsio.exceptions import SeatsioException
 
@@ -204,10 +209,23 @@ def is_client_read_timeout(cause):
     return isinstance(cause, requests.exceptions.ReadTimeout)
 
 
+def failed_certificate_verification(cause):
+    return any(isinstance(error, (ssl.SSLCertVerificationError, CertificateError)) for error in causes_of(cause))
+
+
+def causes_of(error):
+    while isinstance(error, BaseException):
+        yield error
+        reason = getattr(error, "reason", None)
+        error = reason if isinstance(reason, BaseException) else (error.args[0] if error.args else None)
+
+
 def is_never_sent(cause):
-    """Connection refused, connect timeout, DNS failure or TLS handshake failure: the server never saw the request."""
-    if isinstance(cause, (requests.exceptions.ConnectTimeout, requests.exceptions.SSLError)):
+    """Connection refused, connect timeout, DNS failure or failed certificate verification: the server never saw the request."""
+    if isinstance(cause, requests.exceptions.ConnectTimeout):
         return True
+    if isinstance(cause, requests.exceptions.SSLError):
+        return failed_certificate_verification(cause)
     if isinstance(cause, requests.exceptions.ConnectionError) and cause.args:
         return isinstance(getattr(cause.args[0], "reason", None), NewConnectionError)
     return False
