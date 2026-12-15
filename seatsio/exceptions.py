@@ -9,7 +9,7 @@ class SeatsioException(Exception):
 
     def __init__(self, request, response=None, cause=None):
         body = self.__json_body(response)
-        self.errors = body.get("errors") or None
+        self.errors = self.__errors_of(body) or None
         self.requestId = body.get("requestId")
         self.cause = cause
         if self.errors:
@@ -38,17 +38,14 @@ class SeatsioException(Exception):
             return SeatsioException(request, response)
 
     @staticmethod
+    def __errors_of(body):
+        errors = body.get("errors")
+        return [error for error in errors if isinstance(error, dict)] if isinstance(errors, list) else []
+
+    @staticmethod
     def __is_best_available_objects_not_found(response):
-        if "application/json" not in response.headers.get("content-type", ""):
-            return False
-        body = response.json()
-        if "errors" not in body:
-            return False
-        for error in body["errors"]:
-            if isinstance(error, dict) and 'code' in error:
-                if error['code'] == 'BEST_AVAILABLE_OBJECTS_NOT_FOUND':
-                    return True
-        return False
+        errors = SeatsioException.__errors_of(SeatsioException.__json_body(response))
+        return any(error.get("code") == "BEST_AVAILABLE_OBJECTS_NOT_FOUND" for error in errors)
 
     def __build_exception_message(self):
         return ", ".join(self.__map_errors_to_message(self.errors)) + "."
