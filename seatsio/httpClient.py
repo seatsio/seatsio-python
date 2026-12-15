@@ -220,8 +220,13 @@ def failed_certificate_verification(cause):
 def causes_of(error):
     while isinstance(error, BaseException):
         yield error
-        reason = getattr(error, "reason", None)
-        error = reason if isinstance(reason, BaseException) else (error.args[0] if error.args else None)
+        error = next((candidate for candidate in direct_causes(error) if isinstance(candidate, BaseException)), None)
+
+
+def direct_causes(error):
+    yield getattr(error, "reason", None)
+    yield error.__cause__
+    yield error.args[0] if error.args else None
 
 
 def is_never_sent(cause):
@@ -229,8 +234,8 @@ def is_never_sent(cause):
         return True
     if isinstance(cause, requests.exceptions.SSLError):
         return failed_certificate_verification(cause)
-    if isinstance(cause, requests.exceptions.ConnectionError) and cause.args:
-        return isinstance(getattr(cause.args[0], "reason", None), NewConnectionError)
+    if isinstance(cause, requests.exceptions.ConnectionError):
+        return any(isinstance(error, NewConnectionError) for error in causes_of(cause))
     return False
 
 

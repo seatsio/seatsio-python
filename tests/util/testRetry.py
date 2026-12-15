@@ -532,6 +532,16 @@ class RetryTest(unittest.TestCase):
         assert_that(raised.exception.outcome_is_unknown).is_false()
         assert_that(raised.exception.idempotency_key is not None).is_true()
 
+    def test_a_write_whose_proxy_refused_the_connection_is_retried_and_has_a_known_outcome(self):
+        client = HttpClient("http://seatsio.invalid", "aSecretKey", None, 1, clock=self.clock)
+
+        with mock.patch.dict(os.environ, {"HTTP_PROXY": "http://127.0.0.1:" + str(unused_port()), "NO_PROXY": ""}):
+            with self.assertRaises(SeatsioException) as raised:
+                client.url("/x").post({})
+
+        assert_that(len(self.clock.sleeps)).is_equal_to(1)
+        assert_that(raised.exception.outcome_is_unknown).is_false()
+
     def test_a_write_that_was_never_sent_has_a_known_outcome(self):
         client = HttpClient("http://127.0.0.1:" + str(unused_port()), "aSecretKey", None, 1, clock=self.clock)
 
