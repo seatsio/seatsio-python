@@ -1,13 +1,10 @@
 class SeatsioException(Exception):
     idempotency_key = None
-    """The Idempotency-Key sent with a POST or DELETE, or None for a GET."""
 
     _outcome_is_unknown = False
 
     @property
     def outcome_is_unknown(self):
-        """True when a POST or DELETE may or may not have been executed. Check whether it was before
-        calling it again: a new call gets a new idempotency key, so the server executes it again."""
         return self._outcome_is_unknown
 
     def __init__(self, request, response=None, cause=None):

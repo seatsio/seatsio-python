@@ -1,6 +1,4 @@
 class FakeClock:
-    """A clock whose time only moves when the code under test sleeps."""
-
     def __init__(self, on_sleep=None):
         self.time = 0.0
         self.sleeps = []

@@ -196,7 +196,6 @@ class WriteResponse:
 
 
 def is_lost_response(cause):
-    """The request was sent, but no complete response came back."""
     return not is_never_sent(cause) and isinstance(cause, (
         requests.exceptions.ConnectionError,
         requests.exceptions.ReadTimeout,
@@ -221,7 +220,6 @@ def causes_of(error):
 
 
 def is_never_sent(cause):
-    """Connection refused, connect timeout, DNS failure or failed certificate verification: the server never saw the request."""
     if isinstance(cause, requests.exceptions.ConnectTimeout):
         return True
     if isinstance(cause, requests.exceptions.SSLError):

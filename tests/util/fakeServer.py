@@ -99,8 +99,6 @@ def hang(seconds):
 
 
 class FakeServer:
-    """A tiny HTTP server that answers each request with the next queued action, and records what it received."""
-
     def __init__(self, port=0, tls=False):
         self.requests = []
         self._tls_context = self._server_tls_context() if tls else None
@@ -188,8 +186,6 @@ class FakeServer:
 
 
 def forward_to(base_url, drop_response=False):
-    """Sends the request on to base_url, and returns its response unless drop_response."""
-
     def action(conn, request):
         headers = {name: value for name, value in request.headers.items() if name not in ("host", "content-length")}
         response = requests.request(request.method, base_url + request.path, headers=headers, data=request.body.encode("utf-8"))
