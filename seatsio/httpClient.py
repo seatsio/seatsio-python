@@ -26,19 +26,13 @@ class RetryClock:
 
 
 class HttpClient:
-    def __init__(self, base_url, secret_key, workspace_key, max_retries, timeout=10, idempotency_key=None, clock=None):
+    def __init__(self, base_url, secret_key, workspace_key, max_retries, timeout=10, clock=None):
         self.base_url = base_url
         self.secret_key = secret_key
         self.workspace_key = workspace_key
         self.max_retries = max_retries
         self.timeout = timeout
-        self.idempotency_key = idempotency_key
         self.clock = clock or RetryClock()
-
-    def with_idempotency_key(self, idempotency_key):
-        if not isinstance(idempotency_key, uuid.UUID) or idempotency_key.variant != uuid.RFC_4122 or idempotency_key.version != 4:
-            raise ValueError("The idempotency key must be a version 4 UUID, but was " + repr(idempotency_key))
-        return HttpClient(self.base_url, self.secret_key, self.workspace_key, self.max_retries, self.timeout, idempotency_key, self.clock)
 
     def url(self, relative_url, query_params=None, **path_params):
         if query_params is None:
@@ -87,7 +81,7 @@ class Request:
         self.http_client = http_client
         self.body_object = body
         self.is_write = http_method in ("POST", "DELETE")
-        self.idempotency_key = (http_client.idempotency_key or uuid.uuid4()) if self.is_write else None
+        self.idempotency_key = uuid.uuid4() if self.is_write else None
 
     def execute(self):
         clock = self.http_client.clock

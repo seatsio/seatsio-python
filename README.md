@@ -220,22 +220,3 @@ client = seatsio.Client(seatsio.Region.EU(), secret_key="my-workspace-secret-key
 ```
 
 Passing in 0 disables automatic retries completely.
-
-### Retrying by hand
-
-If the retries ran out and `e.outcome_is_unknown` is `True`, the write may or may not have been executed. You can send it again with the same key, and the server will execute it at most once:
-
-```python
-try:
-    client.events.create(chart_key)
-except seatsio.exceptions.SeatsioException as e:
-    if e.outcome_is_unknown:
-        client.with_idempotency_key(e.idempotency_key).events.create(chart_key)
-```
-
-- Retry within 5 minutes. After 10 minutes the server has forgotten the key, and a retry executes the operation again.
-- Retry with the same secret key and workspace key, as `with_idempotency_key()` on the same client does. The server keeps keys per workspace and user, so a retry with other credentials executes the operation again.
-- Use a key for one operation only, and send the same request with it. A different request with the same key is rejected with a `422`.
-- Don't send the same key from two threads at once.
-
-You can also supply your own key with `with_idempotency_key(key)`. It must be a v4 `uuid.UUID` (`uuid.uuid4()` gives you one), otherwise `with_idempotency_key()` raises a `ValueError`.
