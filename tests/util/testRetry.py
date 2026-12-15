@@ -3,6 +3,8 @@ import unittest
 from unittest import mock
 
 from parameterized import parameterized
+import requests
+from urllib3.exceptions import ConnectTimeoutError, MaxRetryError
 import uuid
 
 from seatsio.exceptions import SeatsioException, RateLimitExceededException
@@ -11,6 +13,24 @@ from tests.util.asserts import assert_that
 from tests.util.fakeClock import FakeClock
 from tests.util.fakeServer import FakeServer, respond, respond_json, respond_error, reset_connection, \
     close_without_response, truncated_body, hang, unused_port, bad_tls_record, TLS_CERTIFICATE
+
+
+def connect_timeout():
+    reason = ConnectTimeoutError(None, "Connection to 127.0.0.1 timed out")
+    return requests.exceptions.ConnectTimeout(MaxRetryError(None, "/x", reason))
+
+
+def connect_times_out_once():
+    real_request = requests.request
+    calls = []
+
+    def request(*args, **kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            raise connect_timeout()
+        return real_request(*args, **kwargs)
+
+    return mock.patch("seatsio.httpClient.requests.request", side_effect=request)
 
 
 def executed_server_error(status=500):
@@ -462,6 +482,24 @@ class RetryTest(unittest.TestCase):
             self.client(max_retries=0).url("/x").post({})
 
         assert_that(raised.exception.outcome_is_unknown).is_false()
+
+    @parameterized.expand(["GET", "POST", "DELETE"])
+    def test_a_request_whose_connect_timed_out_is_retried(self, method):
+        self.server.enqueue(respond_json(200, {}))
+
+        with connect_times_out_once():
+            self.call(self.client(), method)
+
+        assert_that(len(self.server.requests)).is_equal_to(1)
+        assert_that(len(self.clock.sleeps)).is_equal_to(1)
+
+    def test_a_write_whose_connect_timed_out_has_a_known_outcome(self):
+        with connect_times_out_once():
+            with self.assertRaises(SeatsioException) as raised:
+                self.client(max_retries=0).url("/x").post({})
+
+        assert_that(raised.exception.outcome_is_unknown).is_false()
+        assert_that(raised.exception.idempotency_key is not None).is_true()
 
     def test_a_write_that_was_never_sent_has_a_known_outcome(self):
         client = HttpClient("http://127.0.0.1:" + str(unused_port()), "aSecretKey", None, 1, clock=self.clock)
