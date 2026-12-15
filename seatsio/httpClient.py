@@ -118,6 +118,8 @@ class Request:
             if delay is None:
                 raise self.with_outcome(failure, outcome_is_unknown)
             clock.sleep(delay)
+            if clock.now() - started_at > RETRY_DEADLINE_SECONDS:
+                raise self.with_outcome(failure, outcome_is_unknown)
             waited += delay
             retry_count += 1
 

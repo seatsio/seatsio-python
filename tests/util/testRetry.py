@@ -656,3 +656,13 @@ class RetryTest(unittest.TestCase):
 
         assert_that(len(self.clock.sleeps)).is_equal_to(1)
         assert_that(raised.exception.outcome_is_unknown).is_true()
+
+    def test_no_attempt_is_sent_when_the_deadline_passed_during_the_wait(self):
+        self.clock.on_sleep = lambda: setattr(self.clock, "time", self.clock.time + 400)
+        self.server.enqueue(executed_server_error())
+
+        with self.assertRaises(SeatsioException) as raised:
+            self.client().url("/x").post({})
+
+        assert_that(len(self.server.requests)).is_equal_to(1)
+        assert_that(raised.exception.outcome_is_unknown).is_true()
