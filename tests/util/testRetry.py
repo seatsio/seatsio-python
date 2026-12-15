@@ -11,6 +11,10 @@ from tests.util.fakeServer import FakeServer, respond, respond_json, respond_err
     close_without_response, truncated_body, hang, unused_port
 
 
+def executed_server_error(status=500):
+    return respond(status, headers={"Idempotency-Key-Status": "executed"})
+
+
 class RetryTest(unittest.TestCase):
 
     def setUp(self):
@@ -78,8 +82,8 @@ class RetryTest(unittest.TestCase):
 
         assert_that(len(self.server.requests)).is_equal_to(1)
 
-    def test_a_server_error_on_a_write_is_retried_with_the_same_key(self):
-        self.server.enqueue(respond_error(503, "SERVICE_UNAVAILABLE"))
+    def test_a_server_error_on_a_write_that_the_server_executed_under_its_key_is_retried_with_the_same_key(self):
+        self.server.enqueue(respond_error(503, "SERVICE_UNAVAILABLE", headers={"Idempotency-Key-Status": "executed"}))
         self.server.enqueue(respond_json(200, {"ok": True}))
 
         response = self.client().url("/x").post({})
@@ -88,6 +92,21 @@ class RetryTest(unittest.TestCase):
         keys = self.sent_keys()
         assert_that(len(keys)).is_equal_to(2)
         assert_that(keys[1]).is_equal_to(keys[0])
+
+    @parameterized.expand([
+        ("no key status", respond(500)),
+        ("key ignored", respond(500, headers={"Idempotency-Key-Status": "ignored"})),
+        ("gateway timeout from a load balancer", respond(504)),
+    ])
+    def test_a_server_error_on_a_write_that_the_server_did_not_execute_under_its_key_is_not_retried(self, _, server_error):
+        self.server.enqueue(server_error)
+
+        with self.assertRaises(SeatsioException) as raised:
+            self.client().url("/x").post({})
+
+        assert_that(len(self.server.requests)).is_equal_to(1)
+        assert_that(raised.exception.outcome_is_unknown).is_true()
+        assert_that(self.clock.sleeps).is_equal_to([])
 
     def test_a_server_error_on_a_read_is_retried(self):
         self.server.enqueue(respond(500))
@@ -120,15 +139,16 @@ class RetryTest(unittest.TestCase):
         ("truncated body", truncated_body()),
         ("read timeout", hang(1)),
     ])
-    def test_a_lost_response_to_a_write_is_retried_with_the_same_key(self, _, lost_response):
+    def test_a_lost_response_to_a_write_is_not_retried(self, _, lost_response):
         self.server.enqueue(lost_response)
-        self.server.enqueue(respond_json(200, {}))
 
-        HttpClient(self.server.url, "aSecretKey", None, 5, timeout=0.3, clock=self.clock).url("/x").post({})
+        with self.assertRaises(SeatsioException) as raised:
+            HttpClient(self.server.url, "aSecretKey", None, 5, timeout=0.3, clock=self.clock).url("/x").post({})
 
-        keys = self.sent_keys()
-        assert_that(len(keys)).is_equal_to(2)
-        assert_that(keys[1]).is_equal_to(keys[0])
+        assert_that(len(self.server.requests)).is_equal_to(1)
+        assert_that(raised.exception.outcome_is_unknown).is_true()
+        assert_that(str(raised.exception.idempotency_key)).is_equal_to(self.sent_keys()[0])
+        assert_that(self.clock.sleeps).is_equal_to([])
 
     def test_a_lost_response_to_a_read_is_retried(self):
         self.server.enqueue(reset_connection())
@@ -241,8 +261,7 @@ class RetryTest(unittest.TestCase):
         assert_that(len(self.server.requests)).is_between(9, 11)
 
     @parameterized.expand([
-        ("lost response", reset_connection()),
-        ("server error", respond(500)),
+        ("server error", executed_server_error()),
         ("key in use", respond_error(409, "IDEMPOTENCY_KEY_IN_USE")),
     ])
     def test_a_write_that_keeps_failing_without_a_definite_answer_has_an_unknown_outcome(self, _, failure):
@@ -274,7 +293,7 @@ class RetryTest(unittest.TestCase):
         assert_that(str(raised.exception.idempotency_key)).is_equal_to(self.sent_keys()[0])
 
     def test_a_client_error_after_a_server_error_makes_the_outcome_known(self):
-        self.server.enqueue(respond(500))
+        self.server.enqueue(executed_server_error())
         self.server.enqueue(respond_error(422, "IDEMPOTENCY_KEY_REUSED"))
 
         with self.assertRaises(SeatsioException) as raised:
@@ -282,8 +301,8 @@ class RetryTest(unittest.TestCase):
 
         assert_that(raised.exception.outcome_is_unknown).is_false()
 
-    def test_rate_limiting_after_a_lost_response_keeps_the_outcome_unknown(self):
-        self.server.enqueue(reset_connection())
+    def test_rate_limiting_after_a_server_error_keeps_the_outcome_unknown(self):
+        self.server.enqueue(executed_server_error())
         self.server.enqueue(respond(429))
 
         with self.assertRaises(RateLimitExceededException) as raised:
@@ -317,8 +336,8 @@ class RetryTest(unittest.TestCase):
         assert_that(raised.exception.outcome_is_unknown).is_false()
         assert_that(raised.exception.idempotency_key).is_none()
 
-    def test_a_lost_response_stays_unknown_when_the_deadline_stops_the_retries(self):
-        self.server.enqueue(reset_connection())
+    def test_a_server_error_stays_unknown_when_the_deadline_stops_the_retries(self):
+        self.server.enqueue(executed_server_error())
         for _ in range(20):
             self.server.enqueue(respond(429, headers={"Retry-After": "30"}))
 

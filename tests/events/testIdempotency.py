@@ -1,10 +1,14 @@
 import uuid
 
 import requests
+from parameterized import parameterized
 
+import seatsio
 from seatsio.exceptions import SeatsioException
+from seatsio.region import Region
 from tests.seatsioClientTest import SeatsioClientTest
 from tests.util.asserts import assert_that
+from tests.util.fakeServer import FakeServer, forward_to
 
 
 class IdempotencyTest(SeatsioClientTest):
@@ -58,3 +62,22 @@ class IdempotencyTest(SeatsioClientTest):
         assert_that(raised.exception.errors[0]["code"]).is_equal_to("CHART_NOT_FOUND")
         assert_that(raised.exception.idempotency_key.version).is_equal_to(4)
         assert_that(raised.exception.outcome_is_unknown).is_false()
+
+    @parameterized.expand([("idempotency enabled", True), ("idempotency not enabled", False)])
+    def test_a_lost_response_is_not_retried_and_has_an_unknown_outcome(self, _, idempotency_enabled):
+        if idempotency_enabled:
+            self.use_test_company_with_idempotency_enabled()
+        chart_key = self.create_test_chart()
+        proxy = FakeServer()
+        try:
+            proxy.enqueue(forward_to(self.base_url(), drop_response=True))
+            client_via_proxy = seatsio.Client(Region(proxy.url), self.user["secretKey"])
+
+            with self.assertRaises(SeatsioException) as raised:
+                client_via_proxy.events.create(chart_key)
+
+            assert_that(raised.exception.outcome_is_unknown).is_true()
+            assert_that(len(proxy.requests)).is_equal_to(1)
+            assert_that(len(list(self.client.events.list()))).is_equal_to(1)
+        finally:
+            proxy.close()

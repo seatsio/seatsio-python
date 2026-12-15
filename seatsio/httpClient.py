@@ -92,9 +92,8 @@ class Request:
             try:
                 response = self.try_execute()
             except SeatsioException as e:
-                if is_lost_response(e.cause):
-                    outcome_is_unknown = True
-                elif not is_never_sent(e.cause):
+                outcome_is_unknown = outcome_is_unknown or is_lost_response(e.cause)
+                if not self.should_retry_failure(e.cause):
                     raise self.with_outcome(e, outcome_is_unknown)
                 failure = e
                 retry_after = 0
@@ -128,7 +127,14 @@ class Request:
         return exception
 
     def should_retry(self, response):
-        return response.status_code == 429 or response.status_code >= 500 or (self.is_write and is_key_in_use(response))
+        if response.status_code == 429 or (self.is_write and is_key_in_use(response)):
+            return True
+        if response.status_code < 500:
+            return False
+        return not self.is_write or key_status(response) == "executed"
+
+    def should_retry_failure(self, cause):
+        return is_never_sent(cause) or (not self.is_write and is_lost_response(cause))
 
     def try_execute(self):
         try:
@@ -171,6 +177,10 @@ def is_never_sent(cause):
     if isinstance(cause, requests.exceptions.ConnectionError) and cause.args:
         return isinstance(getattr(cause.args[0], "reason", None), NewConnectionError)
     return False
+
+
+def key_status(response):
+    return response.headers.get("Idempotency-Key-Status", "").strip().lower()
 
 
 def is_key_in_use(response):
