@@ -218,22 +218,45 @@ class RetryTest(unittest.TestCase):
             assert_that(full_delay / 2 <= delay <= full_delay).is_true()
         assert_that(self.clock.sleeps).is_not_equal_to(full_delays)
 
-    def test_retry_after_is_honored(self):
-        self.server.enqueue(respond(429, headers={"Retry-After": "7"}))
+    @parameterized.expand([
+        ("rate limited", lambda headers: respond(429, headers=headers)),
+        ("server error", lambda headers: respond(500, headers=dict(headers, **{"Idempotency-Key-Status": "executed"}))),
+        ("key in use", lambda headers: respond_error(409, "IDEMPOTENCY_KEY_IN_USE", headers=headers)),
+    ])
+    def test_retry_after_is_honored(self, _, failure):
+        self.server.enqueue(failure({"Retry-After": "7"}))
         self.server.enqueue(respond_json(200, {}))
 
         self.client().url("/x").post({})
 
+        assert_that(len(self.server.requests)).is_equal_to(2)
         assert_that(len(self.clock.sleeps)).is_equal_to(1)
         assert_that(self.clock.sleeps[0] >= 7).is_true()
 
-    def test_a_retry_after_of_more_than_30_seconds_is_not_waited_for(self):
+    def test_a_retry_after_of_more_than_30_seconds_on_rate_limiting_is_not_waited_for(self):
         self.server.enqueue(respond(429, headers={"Retry-After": "31"}))
 
-        with self.assertRaises(RateLimitExceededException):
+        with self.assertRaises(RateLimitExceededException) as raised:
             self.client().url("/x").post({})
 
+        assert_that(len(self.server.requests)).is_equal_to(1)
         assert_that(self.clock.sleeps).is_equal_to([])
+        assert_that(raised.exception.outcome_is_unknown).is_false()
+
+    @parameterized.expand([
+        ("server error", respond(500, headers={"Retry-After": "31", "Idempotency-Key-Status": "executed"})),
+        ("key in use", respond_error(409, "IDEMPOTENCY_KEY_IN_USE", headers={"Retry-After": "31"})),
+    ])
+    def test_a_retry_after_of_more_than_30_seconds_on_an_unfinished_write_is_not_waited_for(self, _, failure):
+        self.server.enqueue(failure)
+
+        with self.assertRaises(SeatsioException) as raised:
+            self.client().url("/x").post({})
+
+        assert_that(isinstance(raised.exception, RateLimitExceededException)).is_false()
+        assert_that(len(self.server.requests)).is_equal_to(1)
+        assert_that(self.clock.sleeps).is_equal_to([])
+        assert_that(raised.exception.outcome_is_unknown).is_true()
 
     def test_rate_limiting_gives_up_after_max_retries(self):
         for _ in range(4):
