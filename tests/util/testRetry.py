@@ -1,10 +1,11 @@
 import os
+import ssl
 import unittest
 from unittest import mock
 
 from parameterized import parameterized
 import requests
-from urllib3.exceptions import ConnectTimeoutError, MaxRetryError
+from urllib3.exceptions import ConnectTimeoutError, MaxRetryError, ProxyError, SSLError
 import uuid
 
 from seatsio.exceptions import SeatsioException, RateLimitExceededException
@@ -18,6 +19,20 @@ from tests.util.fakeServer import FakeServer, respond, respond_json, respond_err
 def connect_timeout():
     reason = ConnectTimeoutError(None, "Connection to 127.0.0.1 timed out")
     return requests.exceptions.ConnectTimeout(MaxRetryError(None, "/x", reason))
+
+
+def proxy_connect_timeout():
+    return failed_to_connect_to_proxy(ConnectTimeoutError(None, "Connection to 10.255.255.1 timed out"))
+
+
+def proxy_failed_certificate_verification():
+    return failed_to_connect_to_proxy(SSLError(ssl.SSLCertVerificationError("certificate verify failed")))
+
+
+def failed_to_connect_to_proxy(original_error):
+    proxy_error = ProxyError("Unable to connect to proxy", original_error)
+    proxy_error.__cause__ = original_error
+    return requests.exceptions.ProxyError(MaxRetryError(None, "/x", proxy_error))
 
 
 def fails_on_attempt(attempt, error):
@@ -557,6 +572,30 @@ class RetryTest(unittest.TestCase):
                 client.url("/x").post({})
 
         assert_that(len(self.clock.sleeps)).is_equal_to(1)
+        assert_that(raised.exception.outcome_is_unknown).is_false()
+
+    @parameterized.expand([
+        ("connect timeout", proxy_connect_timeout),
+        ("certificate verification", proxy_failed_certificate_verification),
+    ])
+    def test_a_write_that_could_not_connect_to_its_proxy_is_retried(self, _, failure):
+        self.server.enqueue(respond_json(200, {}))
+
+        with fails_on_attempt(1, failure()):
+            self.client().url("/x").post({})
+
+        assert_that(len(self.server.requests)).is_equal_to(1)
+        assert_that(len(self.clock.sleeps)).is_equal_to(1)
+
+    @parameterized.expand([
+        ("connect timeout", proxy_connect_timeout),
+        ("certificate verification", proxy_failed_certificate_verification),
+    ])
+    def test_a_write_that_could_not_connect_to_its_proxy_has_a_known_outcome(self, _, failure):
+        with fails_on_attempt(1, failure()):
+            with self.assertRaises(SeatsioException) as raised:
+                self.client(max_retries=0).url("/x").post({})
+
         assert_that(raised.exception.outcome_is_unknown).is_false()
 
     def test_a_write_that_was_never_sent_has_a_known_outcome(self):

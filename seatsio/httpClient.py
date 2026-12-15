@@ -6,7 +6,7 @@ from urllib.parse import quote, urlencode
 
 import jsonpickle
 import requests
-from urllib3.exceptions import NewConnectionError, ReadTimeoutError
+from urllib3.exceptions import ConnectTimeoutError, ReadTimeoutError
 try:
     from urllib3.util.ssl_match_hostname import CertificateError
 except ImportError:
@@ -234,9 +234,15 @@ def is_never_sent(cause):
         return True
     if isinstance(cause, requests.exceptions.SSLError):
         return failed_certificate_verification(cause)
+    if isinstance(cause, requests.exceptions.ProxyError):
+        return failed_to_connect(cause) or failed_certificate_verification(cause)
     if isinstance(cause, requests.exceptions.ConnectionError):
-        return any(isinstance(error, NewConnectionError) for error in causes_of(cause))
+        return failed_to_connect(cause)
     return False
+
+
+def failed_to_connect(cause):
+    return any(isinstance(error, ConnectTimeoutError) for error in causes_of(cause))
 
 
 def key_status(response):
