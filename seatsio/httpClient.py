@@ -107,7 +107,7 @@ class Request:
                 retry_after = 0
             else:
                 if self.is_success(response):
-                    return WriteResponse(self, response) if self.is_write else response
+                    return SeatsioResponse(self, response)
                 outcome_is_unknown = self.outcome_is_unknown_after(response, outcome_is_unknown)
                 failure = SeatsioException.from_response(self, response)
                 if not self.should_retry(response):
@@ -179,7 +179,7 @@ class Request:
         return headers
 
 
-class WriteResponse:
+class SeatsioResponse:
 
     def __init__(self, request, response):
         self._request = request

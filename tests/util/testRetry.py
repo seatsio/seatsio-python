@@ -551,6 +551,16 @@ class RetryTest(unittest.TestCase):
         assert_that(raised.exception.outcome_is_unknown).is_false()
         assert_that(raised.exception.idempotency_key is not None).is_true()
 
+    def test_a_read_whose_successful_response_is_not_json_is_a_seatsio_exception_with_a_known_outcome(self):
+        self.server.enqueue(respond(200, "<html>not json</html>", headers={"Content-Type": "text/html"}))
+
+        with self.assertRaises(SeatsioException) as raised:
+            self.client().url("/x").get()
+
+        assert_that(len(self.server.requests)).is_equal_to(1)
+        assert_that(raised.exception.outcome_is_unknown).is_false()
+        assert_that(raised.exception.idempotency_key).is_none()
+
     def test_a_write_whose_successful_response_is_not_json_is_not_retried_and_has_an_unknown_outcome(self):
         self.server.enqueue(respond(200, "not json", headers={"Content-Type": "application/json"}))
 
