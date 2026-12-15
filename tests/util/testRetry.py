@@ -150,11 +150,27 @@ class RetryTest(unittest.TestCase):
         assert_that(str(raised.exception.idempotency_key)).is_equal_to(self.sent_keys()[0])
         assert_that(self.clock.sleeps).is_equal_to([])
 
-    def test_a_lost_response_to_a_read_is_retried(self):
-        self.server.enqueue(reset_connection())
+    @parameterized.expand([
+        ("connection closed", close_without_response()),
+        ("connection reset", reset_connection()),
+        ("truncated body", truncated_body()),
+    ])
+    def test_a_lost_response_to_a_read_is_retried(self, _, lost_response):
+        self.server.enqueue(lost_response)
         self.server.enqueue(respond_json(200, {"ok": True}))
 
         assert_that(self.client().url("/x").get()).is_equal_to({"ok": True})
+        assert_that(len(self.server.requests)).is_equal_to(2)
+        assert_that(len(self.clock.sleeps)).is_equal_to(1)
+
+    def test_a_read_that_times_out_is_not_retried(self):
+        self.server.enqueue(hang(1))
+
+        with self.assertRaises(SeatsioException):
+            HttpClient(self.server.url, "aSecretKey", None, 5, timeout=0.3, clock=self.clock).url("/x").get()
+
+        assert_that(len(self.server.requests)).is_equal_to(1)
+        assert_that(self.clock.sleeps).is_equal_to([])
 
     @staticmethod
     def call(client, method):

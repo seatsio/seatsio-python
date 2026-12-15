@@ -134,7 +134,7 @@ class Request:
         return not self.is_write or key_status(response) == "executed"
 
     def should_retry_failure(self, cause):
-        return is_never_sent(cause) or (not self.is_write and is_lost_response(cause))
+        return is_never_sent(cause) or (not self.is_write and is_lost_response(cause) and not is_client_read_timeout(cause))
 
     def try_execute(self):
         try:
@@ -168,6 +168,10 @@ def is_lost_response(cause):
         requests.exceptions.ChunkedEncodingError,
         requests.exceptions.ContentDecodingError
     ))
+
+
+def is_client_read_timeout(cause):
+    return isinstance(cause, requests.exceptions.ReadTimeout)
 
 
 def is_never_sent(cause):
