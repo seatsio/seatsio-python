@@ -1,4 +1,3 @@
-
 from munch import munchify
 
 from seatsio.reports.charts.chartReports import ChartReports

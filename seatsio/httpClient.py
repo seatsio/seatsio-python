@@ -7,12 +7,13 @@ from urllib.parse import quote, urlencode
 import jsonpickle
 import requests
 from urllib3.exceptions import ConnectTimeoutError, ReadTimeoutError
+
+from seatsio.exceptions import SeatsioException
+
 try:
     from urllib3.util.ssl_match_hostname import CertificateError
 except ImportError:
     from ssl import CertificateError
-
-from seatsio.exceptions import SeatsioException
 
 
 MAX_RETRY_AFTER_SECONDS = 30
