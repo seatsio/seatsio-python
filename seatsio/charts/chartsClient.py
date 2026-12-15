@@ -119,7 +119,7 @@ class ChartsClient(ListableObjectsClient):
         return response["tags"]
 
     def add_tag(self, key, tag):
-        return self.http_client.url("/charts/{key}/tags/{tag}", key=key, tag=tag).post()
+        self.http_client.url("/charts/{key}/tags/{tag}", key=key, tag=tag).post()
 
     def remove_tag(self, key, tag):
         self.http_client.url("/charts/{key}/tags/{tag}", key=key, tag=tag).delete()
