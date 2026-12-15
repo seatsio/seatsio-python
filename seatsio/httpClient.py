@@ -141,7 +141,7 @@ class Request:
         if response.status_code in STATUSES_ANSWERED_BEFORE_THE_WRITE:
             return outcome_was_unknown
         unknown = response.status_code < 400 or response.status_code >= 500 or is_key_in_use(response)
-        return unknown or (outcome_was_unknown and key_status(response) == "ignored")
+        return unknown or (outcome_was_unknown and not key_was_handled(response))
 
     def with_outcome(self, exception, outcome_is_unknown):
         return exception.with_outcome(self.idempotency_key, self.is_write and outcome_is_unknown)
@@ -248,6 +248,10 @@ def failed_to_connect(cause):
 
 def key_status(response):
     return response.headers.get("Idempotency-Key-Status", "").strip().lower()
+
+
+def key_was_handled(response):
+    return key_status(response) not in ("", "ignored")
 
 
 def is_key_in_use(response):

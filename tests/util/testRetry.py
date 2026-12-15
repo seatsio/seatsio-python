@@ -494,14 +494,28 @@ class RetryTest(unittest.TestCase):
         assert_that(raised.exception.outcome_is_unknown).is_false()
         assert_that(str(raised.exception.idempotency_key)).is_equal_to(self.sent_keys()[0])
 
-    def test_a_client_error_after_a_server_error_makes_the_outcome_known(self):
+    @parameterized.expand([
+        ("executed", respond_error(400, "INVALID_REQUEST", headers={"Idempotency-Key-Status": "executed"})),
+        ("reused", respond_error(422, "IDEMPOTENCY_KEY_REUSED", headers={"Idempotency-Key-Status": "reused"})),
+    ])
+    def test_a_client_error_after_a_server_error_makes_the_outcome_known(self, _, client_error):
         self.server.enqueue(executed_server_error())
-        self.server.enqueue(respond_error(422, "IDEMPOTENCY_KEY_REUSED"))
+        self.server.enqueue(client_error)
 
         with self.assertRaises(SeatsioException) as raised:
             self.client().url("/x").post({})
 
         assert_that(raised.exception.outcome_is_unknown).is_false()
+
+    @parameterized.expand([("bad request", 400), ("not found", 404)])
+    def test_a_client_error_without_a_key_status_after_a_server_error_keeps_the_outcome_unknown(self, _, status):
+        self.server.enqueue(executed_server_error())
+        self.server.enqueue(respond(status))
+
+        with self.assertRaises(SeatsioException) as raised:
+            self.client().url("/x").post({})
+
+        assert_that(raised.exception.outcome_is_unknown).is_true()
 
     def test_a_client_error_from_a_server_that_ignored_the_key_keeps_the_outcome_unknown(self):
         self.server.enqueue(executed_server_error())
