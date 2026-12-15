@@ -11,6 +11,7 @@ from seatsio.exceptions import SeatsioException
 
 
 MAX_RETRY_AFTER_SECONDS = 30
+MAX_TOTAL_WAIT_SECONDS = 60
 RETRY_DEADLINE_SECONDS = 5 * 60
 STATUSES_ANSWERED_BEFORE_THE_WRITE = (401, 403, 407, 429)
 
@@ -88,6 +89,7 @@ class Request:
         clock = self.http_client.clock
         started_at = clock.now()
         retry_count = 0
+        waited = 0
         outcome_is_unknown = False
         while True:
             try:
@@ -106,12 +108,23 @@ class Request:
                 if not self.should_retry(response):
                     raise self.with_outcome(failure, outcome_is_unknown)
                 retry_after = retry_after_seconds(response)
-            delay = max(backoff_delay(retry_count), retry_after)
-            if retry_count >= self.http_client.max_retries or retry_after > MAX_RETRY_AFTER_SECONDS \
-                    or clock.now() + delay - started_at > RETRY_DEADLINE_SECONDS:
+            delay = self.delay_before_retry(retry_count, retry_after, started_at, waited)
+            if delay is None:
                 raise self.with_outcome(failure, outcome_is_unknown)
             clock.sleep(delay)
+            waited += delay
             retry_count += 1
+
+    def delay_before_retry(self, retry_count, retry_after, started_at, waited):
+        remaining_wait = MAX_TOTAL_WAIT_SECONDS - waited
+        if retry_count >= self.http_client.max_retries or remaining_wait <= 0:
+            return None
+        if retry_after > MAX_RETRY_AFTER_SECONDS or retry_after > remaining_wait:
+            return None
+        delay = min(max(backoff_delay(retry_count), retry_after), remaining_wait)
+        if self.http_client.clock.now() + delay - started_at > RETRY_DEADLINE_SECONDS:
+            return None
+        return delay
 
     def is_success(self, response):
         return response.status_code < (300 if self.is_write else 400)

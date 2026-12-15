@@ -267,14 +267,43 @@ class RetryTest(unittest.TestCase):
         assert_that(self.clock.sleeps).is_equal_to([])
 
     def test_no_retry_starts_more_than_5_minutes_after_the_call_started(self):
-        for _ in range(20):
-            self.server.enqueue(respond(429, headers={"Retry-After": "30"}))
+        attempt_starts = []
+
+        def slow_server_error(conn, request):
+            attempt_starts.append(self.clock.now())
+            self.clock.time += 100
+            respond(500)(conn, request)
+
+        for _ in range(5):
+            self.server.enqueue(slow_server_error)
+
+        with self.assertRaises(SeatsioException):
+            self.client(max_retries=100).url("/x").get()
+
+        assert_that(len(attempt_starts)).is_equal_to(3)
+        assert_that(attempt_starts[-1] <= 300).is_true()
+
+    @parameterized.expand([("30", 30, 60), ("25", 25, 50)])
+    def test_the_waits_of_one_call_add_up_to_at_most_60_seconds(self, _, retry_after, expected_total_wait):
+        for _ in range(10):
+            self.server.enqueue(respond(429, headers={"Retry-After": str(retry_after)}))
 
         with self.assertRaises(RateLimitExceededException):
             self.client(max_retries=100).url("/x").post({})
 
-        assert_that(sum(self.clock.sleeps) <= 300).is_true()
-        assert_that(len(self.server.requests)).is_between(9, 11)
+        assert_that(len(self.server.requests)).is_equal_to(3)
+        assert_that(sum(self.clock.sleeps)).is_equal_to(expected_total_wait)
+
+    def test_the_last_wait_is_shortened_to_stay_within_60_seconds(self):
+        self.server.enqueue(respond(429, headers={"Retry-After": "30"}))
+        self.server.enqueue(respond(429, headers={"Retry-After": "29"}))
+        self.server.enqueue(respond(429))
+        self.server.enqueue(respond_json(200, {}))
+
+        self.client().url("/x").post({})
+
+        assert_that(self.clock.sleeps[:2]).is_equal_to([30, 29])
+        assert_that(self.clock.sleeps[2]).is_equal_to(1)
 
     @parameterized.expand([
         ("server error", executed_server_error()),
@@ -379,7 +408,7 @@ class RetryTest(unittest.TestCase):
         assert_that(raised.exception.outcome_is_unknown).is_false()
         assert_that(raised.exception.idempotency_key).is_none()
 
-    def test_a_server_error_stays_unknown_when_the_deadline_stops_the_retries(self):
+    def test_a_server_error_stays_unknown_when_the_wait_limit_stops_the_retries(self):
         self.server.enqueue(executed_server_error())
         for _ in range(20):
             self.server.enqueue(respond(429, headers={"Retry-After": "30"}))
