@@ -12,7 +12,7 @@ from seatsio.httpClient import HttpClient
 from tests.util.asserts import assert_that
 from tests.util.fakeClock import FakeClock
 from tests.util.fakeServer import FakeServer, respond, respond_json, respond_error, reset_connection, \
-    close_without_response, truncated_body, hang, unused_port, bad_tls_record, TLS_CERTIFICATE
+    close_without_response, truncated_body, hang, stall_mid_body, unused_port, bad_tls_record, TLS_CERTIFICATE
 
 
 def connect_timeout():
@@ -185,8 +185,12 @@ class RetryTest(unittest.TestCase):
         assert_that(len(self.server.requests)).is_equal_to(2)
         assert_that(len(self.clock.sleeps)).is_equal_to(1)
 
-    def test_a_read_that_times_out_is_not_retried(self):
-        self.server.enqueue(hang(1))
+    @parameterized.expand([
+        ("before the response", hang(1)),
+        ("while the body streams in", stall_mid_body(1)),
+    ])
+    def test_a_read_that_times_out_is_not_retried(self, _, timeout):
+        self.server.enqueue(timeout)
 
         with self.assertRaises(SeatsioException):
             HttpClient(self.server.url, "aSecretKey", None, 5, timeout=0.3, clock=self.clock).url("/x").get()

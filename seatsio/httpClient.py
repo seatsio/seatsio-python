@@ -6,7 +6,7 @@ from urllib.parse import quote, urlencode
 
 import jsonpickle
 import requests
-from urllib3.exceptions import NewConnectionError
+from urllib3.exceptions import NewConnectionError, ReadTimeoutError
 try:
     from urllib3.util.ssl_match_hostname import CertificateError
 except ImportError:
@@ -205,7 +205,12 @@ def is_lost_response(cause):
 
 
 def is_client_read_timeout(cause):
-    return isinstance(cause, requests.exceptions.ReadTimeout)
+    return isinstance(cause, requests.exceptions.ReadTimeout) or timed_out_reading_the_body(cause)
+
+
+def timed_out_reading_the_body(cause):
+    return isinstance(cause, requests.exceptions.ConnectionError) and \
+        any(isinstance(error, ReadTimeoutError) for error in causes_of(cause))
 
 
 def failed_certificate_verification(cause):

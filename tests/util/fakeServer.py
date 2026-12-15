@@ -91,6 +91,14 @@ def bad_tls_record():
     return action
 
 
+def stall_mid_body(seconds):
+    def action(conn, request):
+        conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 20\r\nConnection: close\r\n\r\n{\"ok\"")
+        time.sleep(seconds)
+
+    return action
+
+
 def hang(seconds):
     def action(conn, request):
         time.sleep(seconds)
