@@ -86,3 +86,33 @@ class ErrorParsingTest(unittest.TestCase):
             HttpClient(self.server.url, "aSecretKey", None, 0).url("/x").post({})
 
         assert_that(raised.exception.message).is_equal_to("Error while executing POST " + self.server.url + "/x")
+
+    @parameterized.expand([
+        ("no message", {"code": "X"}),
+        ("a message that is not text", {"code": "X", "message": 42}),
+    ])
+    def test_errors_without_a_text_message_are_left_out_of_the_message(self, _, error):
+        self.server.enqueue(respond_json(400, {"errors": [{"code": "Y", "message": "m"}, error]}))
+
+        with self.assertRaises(SeatsioException) as raised:
+            HttpClient(self.server.url, "aSecretKey", None, 0).url("/x").post({})
+
+        assert_that(raised.exception.message).is_equal_to("m.")
+
+    def test_errors_none_of_which_has_a_message_give_the_generic_message(self):
+        self.server.enqueue(respond_json(400, {"errors": [{"code": "X"}]}))
+
+        with self.assertRaises(SeatsioException) as raised:
+            HttpClient(self.server.url, "aSecretKey", None, 0).url("/x").post({})
+
+        assert_that(raised.exception.errors[0]["code"]).is_equal_to("X")
+        assert_that(raised.exception.message).is_equal_to("Error while executing POST " + self.server.url + "/x")
+
+    def test_a_server_error_to_a_write_whose_errors_have_no_message_keeps_key_and_outcome(self):
+        self.server.enqueue(respond_json(503, {"errors": [{"code": "UPSTREAM"}]}))
+
+        with self.assertRaises(SeatsioException) as raised:
+            HttpClient(self.server.url, "aSecretKey", None, 0).url("/x").post({})
+
+        assert_that(raised.exception.outcome_is_unknown).is_true()
+        assert_that(str(raised.exception.idempotency_key)).is_equal_to(self.server.requests[0].header("Idempotency-Key"))

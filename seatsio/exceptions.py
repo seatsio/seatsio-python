@@ -12,8 +12,9 @@ class SeatsioException(Exception):
         self.errors = self.__errors_of(body) or None
         self.requestId = body.get("requestId")
         self.cause = cause
-        if self.errors:
-            self.message = self.__build_exception_message()
+        messages = self.__messages_of(self.errors or [])
+        if messages:
+            self.message = ", ".join(messages) + "."
         else:
             self.message = "Error while executing " + request.http_method + " " + request.url
         super(SeatsioException, self).__init__(self.message)
@@ -43,15 +44,16 @@ class SeatsioException(Exception):
         return [error for error in errors if isinstance(error, dict)] if isinstance(errors, list) else []
 
     @staticmethod
+    def error_codes(response):
+        return [error.get("code") for error in SeatsioException.__errors_of(SeatsioException.__json_body(response))]
+
+    @staticmethod
     def __is_best_available_objects_not_found(response):
-        errors = SeatsioException.__errors_of(SeatsioException.__json_body(response))
-        return any(error.get("code") == "BEST_AVAILABLE_OBJECTS_NOT_FOUND" for error in errors)
+        return "BEST_AVAILABLE_OBJECTS_NOT_FOUND" in SeatsioException.error_codes(response)
 
-    def __build_exception_message(self):
-        return ", ".join(self.__map_errors_to_message(self.errors)) + "."
-
-    def __map_errors_to_message(self, errors):
-        return list(map(lambda e: e.get("message"), errors))
+    @staticmethod
+    def __messages_of(errors):
+        return [error["message"] for error in errors if isinstance(error.get("message"), str)]
 
 
 class RateLimitExceededException(SeatsioException):

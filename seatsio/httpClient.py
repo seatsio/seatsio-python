@@ -250,16 +250,7 @@ def key_status(response):
 
 
 def is_key_in_use(response):
-    return response.status_code == 409 and "IDEMPOTENCY_KEY_IN_USE" in error_codes(response)
-
-
-def error_codes(response):
-    try:
-        body = response.json()
-    except ValueError:
-        return []
-    errors = (body.get("errors") if isinstance(body, dict) else None) or []
-    return [error.get("code") for error in errors if isinstance(error, dict)]
+    return response.status_code == 409 and "IDEMPOTENCY_KEY_IN_USE" in SeatsioException.error_codes(response)
 
 
 def backoff_delay(retry_count):

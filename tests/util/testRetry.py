@@ -279,6 +279,7 @@ class RetryTest(unittest.TestCase):
         ("html", "<html>conflict</html>", "text/html"),
         ("not json, labelled json", "<html>conflict</html>", "application/json"),
         ("null", "null", "application/json"),
+        ("errors that are not a list", '{"errors": 1}', "application/json"),
     ])
     def test_a_conflict_whose_body_is_not_a_json_object_is_raised_without_a_retry(self, _, body, content_type):
         self.server.enqueue(respond(409, body, headers={"Content-Type": content_type}))
