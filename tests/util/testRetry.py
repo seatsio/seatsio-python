@@ -20,17 +20,21 @@ def connect_timeout():
     return requests.exceptions.ConnectTimeout(MaxRetryError(None, "/x", reason))
 
 
-def connect_times_out_once():
+def fails_on_attempt(attempt, error):
     real_request = requests.request
     calls = []
 
     def request(*args, **kwargs):
         calls.append(1)
-        if len(calls) == 1:
-            raise connect_timeout()
+        if len(calls) == attempt:
+            raise error
         return real_request(*args, **kwargs)
 
     return mock.patch("seatsio.httpClient.requests.request", side_effect=request)
+
+
+def connect_times_out_once():
+    return fails_on_attempt(1, connect_timeout())
 
 
 def executed_server_error(status=500):
@@ -429,6 +433,19 @@ class RetryTest(unittest.TestCase):
 
         assert_that(self.clock.sleeps).is_equal_to([30, 29, 1])
 
+    def test_a_failure_after_60_seconds_of_waits_is_not_retried(self):
+        self.server.enqueue(respond(429, headers={"Retry-After": "30"}))
+        self.server.enqueue(respond(429, headers={"Retry-After": "29"}))
+        self.server.enqueue(respond(429))
+        self.server.enqueue(respond(429))
+
+        with mock.patch("seatsio.httpClient.random.uniform", side_effect=lambda shortest, longest: longest):
+            with self.assertRaises(RateLimitExceededException):
+                self.client().url("/x").post({})
+
+        assert_that(len(self.server.requests)).is_equal_to(4)
+        assert_that(self.clock.sleeps).is_equal_to([30, 29, 1])
+
     @parameterized.expand([
         ("server error", executed_server_error()),
         ("key in use", respond_error(409, "IDEMPOTENCY_KEY_IN_USE")),
@@ -588,4 +605,14 @@ class RetryTest(unittest.TestCase):
         with self.assertRaises(RateLimitExceededException) as raised:
             self.client(max_retries=100).url("/x").post({})
 
+        assert_that(raised.exception.outcome_is_unknown).is_true()
+
+    def test_a_server_error_stays_unknown_when_the_next_attempt_is_never_sent(self):
+        self.server.enqueue(executed_server_error())
+
+        with fails_on_attempt(2, connect_timeout()):
+            with self.assertRaises(SeatsioException) as raised:
+                self.client(max_retries=1).url("/x").post({})
+
+        assert_that(len(self.clock.sleeps)).is_equal_to(1)
         assert_that(raised.exception.outcome_is_unknown).is_true()
