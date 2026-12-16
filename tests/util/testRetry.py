@@ -413,19 +413,33 @@ class RetryTest(unittest.TestCase):
 
         assert_that(len(self.server.requests)).is_equal_to(4)
 
-    def test_rate_limiting_is_retried_5_times_by_default(self):
+    @parameterized.expand([
+        ("rate limited", respond(429)),
+        ("key in use", respond_error(409, "IDEMPOTENCY_KEY_IN_USE")),
+    ])
+    def test_a_request_the_server_was_not_ready_for_is_retried_5_times_by_default(self, _, failure):
         for _ in range(6):
-            self.server.enqueue(respond(429))
+            self.server.enqueue(failure)
 
-        with self.assertRaises(RateLimitExceededException):
+        with self.assertRaises(SeatsioException):
             self.client().url("/x").post({})
 
         assert_that(len(self.server.requests)).is_equal_to(6)
 
+    def test_retries_after_a_key_in_use_do_not_use_up_the_retries_after_other_failures(self):
+        self.server.enqueue(respond_error(409, "IDEMPOTENCY_KEY_IN_USE"))
+        self.server.enqueue(respond_error(409, "IDEMPOTENCY_KEY_IN_USE"))
+        self.server.enqueue(executed_server_error())
+        self.server.enqueue(executed_server_error())
+        self.server.enqueue(respond_json(200, {}))
+
+        self.client().url("/x").post({})
+
+        assert_that(len(self.server.requests)).is_equal_to(5)
+
     @parameterized.expand([
         ("server error on a read", "GET", respond(500)),
         ("executed server error on a write", "POST", executed_server_error()),
-        ("key in use", "POST", respond_error(409, "IDEMPOTENCY_KEY_IN_USE")),
         ("lost response to a read", "GET", reset_connection()),
     ])
     def test_a_failure_other_than_rate_limiting_is_retried_at_most_twice(self, _, method, failure):

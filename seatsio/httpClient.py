@@ -108,7 +108,7 @@ class Request:
                     raise self.with_outcome(e, outcome_is_unknown)
                 failure = e
                 retry_after = 0
-                rate_limited = False
+                server_was_not_ready = False
             else:
                 if self.is_success(response):
                     return SeatsioResponse(self, response)
@@ -117,8 +117,8 @@ class Request:
                 if not self.should_retry(response):
                     raise self.with_outcome(failure, outcome_is_unknown)
                 retry_after = retry_after_seconds(response)
-                rate_limited = response.status_code == 429
-            if not rate_limited and retries_after_other_failures >= self.max_retries_after_other_failures():
+                server_was_not_ready = self.server_was_not_ready(response)
+            if not server_was_not_ready and retries_after_other_failures >= self.max_retries_after_other_failures():
                 raise self.with_outcome(failure, outcome_is_unknown)
             delay = self.delay_before_retry(retry_count, retry_after, started_at, waited)
             if delay is None:
@@ -128,8 +128,11 @@ class Request:
                 raise self.with_outcome(failure, outcome_is_unknown)
             waited += delay
             retry_count += 1
-            if not rate_limited:
+            if not server_was_not_ready:
                 retries_after_other_failures += 1
+
+    def server_was_not_ready(self, response):
+        return response.status_code == 429 or (self.is_write and is_key_in_use(response))
 
     def max_retries_after_other_failures(self):
         return min(MAX_RETRIES_AFTER_OTHER_FAILURES, self.http_client.max_retries)
@@ -158,7 +161,7 @@ class Request:
         return exception.with_outcome(self.idempotency_key, self.is_write and outcome_is_unknown)
 
     def should_retry(self, response):
-        if response.status_code == 429 or (self.is_write and is_key_in_use(response)):
+        if self.server_was_not_ready(response):
             return True
         if response.status_code < 500:
             return False
