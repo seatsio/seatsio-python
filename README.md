@@ -208,6 +208,8 @@ The client retries a request automatically, with the same idempotency key, when:
 
 A `POST` or `DELETE` is not retried after a lost response, or after a `5xx` without `Idempotency-Key-Status: executed` (for example, a `502` or `504` from a load balancer, or a `5xx` marked `ignored`). The write may have run, and if the server didn't honour the key, a retry would run it again. The client raises the exception at once, with `outcome_is_unknown` set to `True`.
 
+A TLS handshake that times out is not retried either, for any method: `requests` reports it as a read timeout, the same error as a server that got the request but answered too late. For a `POST` or `DELETE`, `outcome_is_unknown` is `True`.
+
 Other errors are not retried. A redirect on a write is not followed: it results in a `SeatsioException`.
 
 The wait between retries grows exponentially and is randomized (jitter), so that concurrent clients don't retry in lockstep. When the response has a `Retry-After` header in seconds, the client waits at least that long. If `Retry-After` is more than 30 seconds (for example, when a daily limit was reached), the client doesn't wait and raises the exception for that response right away.

@@ -214,3 +214,14 @@ def unused_port():
     port = s.getsockname()[1]
     s.close()
     return port
+
+
+class SilentServer:
+    def __init__(self):
+        self._socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self._socket.bind(("127.0.0.1", 0))
+        self._socket.listen(16)
+        self.url = "https://127.0.0.1:" + str(self._socket.getsockname()[1])
+
+    def close(self):
+        self._socket.close()

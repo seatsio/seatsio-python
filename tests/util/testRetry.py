@@ -14,7 +14,7 @@ from tests.util.asserts import assert_that
 from tests.util.fakeClock import FakeClock
 from tests.util.fakeServer import FakeServer, respond, respond_json, respond_error, reset_connection, \
     close_without_response, truncated_body, hang, stall_mid_body, unused_port, bad_tls_record, TLS_CERTIFICATE, \
-    undecodable_body
+    undecodable_body, SilentServer
 
 
 def connect_timeout():
@@ -254,6 +254,18 @@ class RetryTest(unittest.TestCase):
 
         assert_that(len(server.requests)).is_equal_to(1)
         assert_that(raised.exception.outcome_is_unknown).is_true()
+        assert_that(self.clock.sleeps).is_equal_to([])
+
+    @parameterized.expand([("POST",), ("GET",)])
+    def test_a_tls_handshake_that_times_out_is_not_retried(self, method):
+        server = SilentServer()
+        self.addCleanup(server.close)
+
+        with self.assertRaises(SeatsioException) as raised:
+            self.call(HttpClient(server.url, "aSecretKey", None, 5, timeout=0.3, clock=self.clock), method)
+
+        assert_that(raised.exception.cause).is_instance(requests.exceptions.ReadTimeout)
+        assert_that(raised.exception.outcome_is_unknown).is_equal_to(method == "POST")
         assert_that(self.clock.sleeps).is_equal_to([])
 
     def test_a_tls_error_after_the_handshake_on_a_read_is_retried(self):
