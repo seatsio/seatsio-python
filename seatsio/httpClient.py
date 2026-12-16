@@ -19,6 +19,7 @@ except ImportError:
 MAX_RETRY_AFTER_SECONDS = 30
 MAX_TOTAL_WAIT_SECONDS = 60
 RETRY_DEADLINE_SECONDS = 5 * 60
+MAX_RETRIES_AFTER_OTHER_FAILURES = 2
 STATUSES_ANSWERED_BEFORE_THE_WRITE = (401, 403, 407, 429)
 
 
@@ -95,6 +96,7 @@ class Request:
         clock = self.http_client.clock
         started_at = clock.now()
         retry_count = 0
+        retries_after_other_failures = 0
         waited = 0
         outcome_is_unknown = False
         while True:
@@ -106,6 +108,7 @@ class Request:
                     raise self.with_outcome(e, outcome_is_unknown)
                 failure = e
                 retry_after = 0
+                rate_limited = False
             else:
                 if self.is_success(response):
                     return SeatsioResponse(self, response)
@@ -114,6 +117,9 @@ class Request:
                 if not self.should_retry(response):
                     raise self.with_outcome(failure, outcome_is_unknown)
                 retry_after = retry_after_seconds(response)
+                rate_limited = response.status_code == 429
+            if not rate_limited and retries_after_other_failures >= self.max_retries_after_other_failures():
+                raise self.with_outcome(failure, outcome_is_unknown)
             delay = self.delay_before_retry(retry_count, retry_after, started_at, waited)
             if delay is None:
                 raise self.with_outcome(failure, outcome_is_unknown)
@@ -122,6 +128,11 @@ class Request:
                 raise self.with_outcome(failure, outcome_is_unknown)
             waited += delay
             retry_count += 1
+            if not rate_limited:
+                retries_after_other_failures += 1
+
+    def max_retries_after_other_failures(self):
+        return min(MAX_RETRIES_AFTER_OTHER_FAILURES, self.http_client.max_retries)
 
     def delay_before_retry(self, retry_count, retry_after, started_at, waited):
         remaining_wait = MAX_TOTAL_WAIT_SECONDS - waited

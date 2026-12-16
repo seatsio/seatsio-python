@@ -214,9 +214,9 @@ Other errors are not retried. A redirect on a write is not followed: it results 
 
 The wait between retries grows exponentially and is randomized (jitter), so that concurrent clients don't retry in lockstep. When the response has a `Retry-After` header in seconds, the client waits at least that long. If `Retry-After` is more than 30 seconds (for example, when a daily limit was reached), the client doesn't wait and raises the exception for that response right away.
 
-By default the client retries 5 times before giving up. The waits of one call add up to at most 60 seconds, and no retry starts more than 5 minutes after the first attempt: when either limit is reached, the client gives up even if retries are left. When it gives up, it raises the exception for the last attempt, with the underlying `requests` exception as its `cause` when no response arrived: a `RateLimitExceededException` (a subclass of `SeatsioException`) for a `429`, a `SeatsioException` otherwise.
+By default the client retries 5 times before giving up. Only rate limiting (`429`) gets all of them: after any other failure, the client retries at most 2 times, so that a call doesn't pile up attempts (each of which can wait the full 10-second timeout) while the server is in trouble. The waits of one call add up to at most 60 seconds, and no retry starts more than 5 minutes after the first attempt: when either limit is reached, the client gives up even if retries are left. When it gives up, it raises the exception for the last attempt, with the underlying `requests` exception as its `cause` when no response arrived: a `RateLimitExceededException` (a subclass of `SeatsioException`) for a `429`, a `SeatsioException` otherwise.
 
-To change the maximum number of retries, create the `Client` as follows:
+To change the maximum number of retries, create the `Client` as follows. A value below 2 also lowers the limit for failures other than rate limiting; a value above 5 raises only the limit for rate limiting:
 
 ```python
 import seatsio

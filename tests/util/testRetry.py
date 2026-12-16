@@ -341,9 +341,9 @@ class RetryTest(unittest.TestCase):
     def test_backoff_delays_are_jittered_within_half_and_full_exponential_delay(self):
         for _ in range(10):
             for _ in range(5):
-                self.server.enqueue(respond(500))
+                self.server.enqueue(respond(429))
             self.server.enqueue(respond_json(200, {}))
-            self.client().url("/x").get()
+            self.client().url("/x").post({})
 
         full_delays = [0.4, 0.8, 1.6, 3.2, 6.4] * 10
         for delay, full_delay in zip(self.clock.sleeps, full_delays):
@@ -410,6 +410,69 @@ class RetryTest(unittest.TestCase):
 
         with self.assertRaises(RateLimitExceededException):
             self.client(max_retries=3).url("/x").post({})
+
+        assert_that(len(self.server.requests)).is_equal_to(4)
+
+    def test_rate_limiting_is_retried_5_times_by_default(self):
+        for _ in range(6):
+            self.server.enqueue(respond(429))
+
+        with self.assertRaises(RateLimitExceededException):
+            self.client().url("/x").post({})
+
+        assert_that(len(self.server.requests)).is_equal_to(6)
+
+    @parameterized.expand([
+        ("server error on a read", "GET", respond(500)),
+        ("executed server error on a write", "POST", executed_server_error()),
+        ("key in use", "POST", respond_error(409, "IDEMPOTENCY_KEY_IN_USE")),
+        ("lost response to a read", "GET", reset_connection()),
+    ])
+    def test_a_failure_other_than_rate_limiting_is_retried_at_most_twice(self, _, method, failure):
+        for _ in range(3):
+            self.server.enqueue(failure)
+
+        with self.assertRaises(SeatsioException):
+            self.call(self.client(), method)
+
+        assert_that(len(self.server.requests)).is_equal_to(3)
+
+    def test_a_request_that_is_never_sent_is_retried_at_most_twice(self):
+        client = HttpClient("http://127.0.0.1:" + str(unused_port()), "aSecretKey", None, 5, clock=self.clock)
+
+        with self.assertRaises(SeatsioException):
+            client.url("/x").get()
+
+        assert_that(len(self.clock.sleeps)).is_equal_to(2)
+
+    def test_a_max_retries_below_2_also_limits_the_retries_after_other_failures(self):
+        for _ in range(2):
+            self.server.enqueue(respond(500))
+
+        with self.assertRaises(SeatsioException):
+            self.client(max_retries=1).url("/x").get()
+
+        assert_that(len(self.server.requests)).is_equal_to(2)
+
+    def test_retries_after_rate_limiting_do_not_use_up_the_retries_after_other_failures(self):
+        self.server.enqueue(respond(429))
+        self.server.enqueue(respond(429))
+        self.server.enqueue(respond(500))
+        self.server.enqueue(respond(500))
+        self.server.enqueue(respond_json(200, {}))
+
+        self.client().url("/x").get()
+
+        assert_that(len(self.server.requests)).is_equal_to(5)
+
+    def test_retries_after_other_failures_count_towards_max_retries(self):
+        self.server.enqueue(respond(500))
+        self.server.enqueue(respond(500))
+        for _ in range(3):
+            self.server.enqueue(respond(429))
+
+        with self.assertRaises(RateLimitExceededException):
+            self.client(max_retries=3).url("/x").get()
 
         assert_that(len(self.server.requests)).is_equal_to(4)
 
