@@ -187,8 +187,8 @@ When an API call results in a 4xx or 5xx error (e.g. when a chart could not be f
 
 This exception contains a message string describing what went wrong, and also two other properties:
 
-- `Errors`: a list of errors (containing a code and a message) that the server returned. In most cases, this list will contain only one element.
-- `RequestId`: the identifier of the request you made. Please mention this to us when you have questions, as it will make debugging easier.
+- `errors`: a list of errors (containing a code and a message) that the server returned. In most cases, this list will contain only one element. It is `None` when the response had no error objects, for example when no response arrived.
+- `requestId`: the identifier of the request you made. Please mention this to us when you have questions, as it will make debugging easier. It is `None` when the response didn't contain one.
 
 For a write, it also has `idempotency_key` (the key that was sent, see [Idempotency](#idempotency)) and `outcome_is_unknown` (see [Unknown outcome](#unknown-outcome)).
 
