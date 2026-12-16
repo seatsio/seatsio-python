@@ -429,6 +429,7 @@ class RetryTest(unittest.TestCase):
 
         assert_that(len(attempt_starts)).is_equal_to(3)
         assert_that(attempt_starts[-1] <= 300).is_true()
+        assert_that(len(self.clock.sleeps)).is_equal_to(2)
 
     @parameterized.expand([("30", 30, 60), ("25", 25, 50)])
     def test_the_waits_of_one_call_add_up_to_at_most_60_seconds(self, _, retry_after, expected_total_wait):
