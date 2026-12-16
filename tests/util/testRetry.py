@@ -14,7 +14,7 @@ from tests.util.asserts import assert_that
 from tests.util.fakeClock import FakeClock
 from tests.util.fakeServer import FakeServer, respond, respond_json, respond_error, reset_connection, \
     close_without_response, truncated_body, hang, stall_mid_body, unused_port, bad_tls_record, TLS_CERTIFICATE, \
-    undecodable_body, SilentServer
+    undecodable_body, SilentServer, conflicting_content_length
 
 
 def connect_timeout():
@@ -180,6 +180,7 @@ class RetryTest(unittest.TestCase):
         ("connection reset", reset_connection()),
         ("truncated body", truncated_body()),
         ("undecodable body", undecodable_body()),
+        ("conflicting Content-Length headers", conflicting_content_length()),
         ("read timeout", hang(1)),
     ])
     def test_a_lost_response_to_a_write_is_not_retried(self, _, lost_response):
@@ -198,6 +199,7 @@ class RetryTest(unittest.TestCase):
         ("connection reset", reset_connection()),
         ("truncated body", truncated_body()),
         ("undecodable body", undecodable_body()),
+        ("conflicting Content-Length headers", conflicting_content_length()),
     ])
     def test_a_lost_response_to_a_read_is_retried(self, _, lost_response):
         self.server.enqueue(lost_response)
@@ -206,6 +208,14 @@ class RetryTest(unittest.TestCase):
         assert_that(self.client().url("/x").get()).is_equal_to({"ok": True})
         assert_that(len(self.server.requests)).is_equal_to(2)
         assert_that(len(self.clock.sleeps)).is_equal_to(1)
+
+    def test_a_write_with_an_invalid_header_is_never_sent_and_has_a_known_outcome(self):
+        with self.assertRaises(SeatsioException) as raised:
+            HttpClient(self.server.url, "aSecretKey", "bad\nkey", 5, clock=self.clock).url("/x").post({})
+
+        assert_that(raised.exception.cause).is_instance(requests.exceptions.InvalidHeader)
+        assert_that(self.server.requests).is_equal_to([])
+        assert_that(raised.exception.outcome_is_unknown).is_false()
 
     @parameterized.expand([
         ("before the response", hang(1)),

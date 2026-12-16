@@ -87,6 +87,13 @@ def undecodable_body():
     return respond(200, "this is not gzip", {"Content-Type": "application/json", "Content-Encoding": "gzip"})
 
 
+def conflicting_content_length():
+    def action(conn, request):
+        conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nContent-Length: 3\r\nConnection: close\r\n\r\n{}")
+
+    return action
+
+
 def bad_tls_record():
     def action(conn, request):
         with socket.socket(fileno=os.dup(conn.fileno())) as raw:

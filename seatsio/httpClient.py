@@ -6,7 +6,7 @@ from urllib.parse import quote, urlencode
 
 import jsonpickle
 import requests
-from urllib3.exceptions import ConnectTimeoutError, ReadTimeoutError
+from urllib3.exceptions import ConnectTimeoutError, InvalidHeader, ReadTimeoutError
 
 from seatsio.exceptions import SeatsioException
 
@@ -197,12 +197,16 @@ class SeatsioResponse:
 
 
 def is_lost_response(cause):
-    return not is_never_sent(cause) and isinstance(cause, (
+    return not is_never_sent(cause) and (isinstance(cause, (
         requests.exceptions.ConnectionError,
         requests.exceptions.ReadTimeout,
         requests.exceptions.ChunkedEncodingError,
         requests.exceptions.ContentDecodingError
-    ))
+    )) or failed_to_parse_the_response_headers(cause))
+
+
+def failed_to_parse_the_response_headers(cause):
+    return any(isinstance(error, InvalidHeader) for error in causes_of(cause))
 
 
 def is_client_read_timeout(cause):
