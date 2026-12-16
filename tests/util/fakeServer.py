@@ -83,6 +83,10 @@ def truncated_body():
     return action
 
 
+def undecodable_body():
+    return respond(200, "this is not gzip", {"Content-Type": "application/json", "Content-Encoding": "gzip"})
+
+
 def bad_tls_record():
     def action(conn, request):
         with socket.socket(fileno=os.dup(conn.fileno())) as raw:

@@ -13,7 +13,8 @@ from seatsio.httpClient import HttpClient
 from tests.util.asserts import assert_that
 from tests.util.fakeClock import FakeClock
 from tests.util.fakeServer import FakeServer, respond, respond_json, respond_error, reset_connection, \
-    close_without_response, truncated_body, hang, stall_mid_body, unused_port, bad_tls_record, TLS_CERTIFICATE
+    close_without_response, truncated_body, hang, stall_mid_body, unused_port, bad_tls_record, TLS_CERTIFICATE, \
+    undecodable_body
 
 
 def connect_timeout():
@@ -178,6 +179,7 @@ class RetryTest(unittest.TestCase):
         ("connection closed", close_without_response()),
         ("connection reset", reset_connection()),
         ("truncated body", truncated_body()),
+        ("undecodable body", undecodable_body()),
         ("read timeout", hang(1)),
     ])
     def test_a_lost_response_to_a_write_is_not_retried(self, _, lost_response):
@@ -195,6 +197,7 @@ class RetryTest(unittest.TestCase):
         ("connection closed", close_without_response()),
         ("connection reset", reset_connection()),
         ("truncated body", truncated_body()),
+        ("undecodable body", undecodable_body()),
     ])
     def test_a_lost_response_to_a_read_is_retried(self, _, lost_response):
         self.server.enqueue(lost_response)
