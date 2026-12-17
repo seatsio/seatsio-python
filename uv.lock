@@ -280,7 +280,7 @@ requires-dist = [
     { name = "future", specifier = "==1.0.0" },
     { name = "jsonpickle", specifier = ">=3.0,<5.0" },
     { name = "munch", specifier = "==4.0" },
-    { name = "requests", specifier = ">=2.0,<3.0" },
+    { name = "requests", specifier = ">=2.16,<3.0" },
 ]
 
 [package.metadata.requires-dev]

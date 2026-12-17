@@ -1,5 +1,3 @@
-import json
-
 from munch import munchify
 
 from seatsio.reports.charts.chartReports import ChartReports
@@ -120,7 +118,7 @@ class ChartsClient(ListableObjectsClient):
         return response["tags"]
 
     def add_tag(self, key, tag):
-        return self.http_client.url("/charts/{key}/tags/{tag}", key=key, tag=tag).post()
+        self.http_client.url("/charts/{key}/tags/{tag}", key=key, tag=tag).post()
 
     def remove_tag(self, key, tag):
         self.http_client.url("/charts/{key}/tags/{tag}", key=key, tag=tag).delete()
@@ -134,11 +132,11 @@ class ChartsClient(ListableObjectsClient):
 
     def validate_published_version(self, key):
         response = self.http_client.url("/charts/{key}/version/published/actions/validate", key=key).post()
-        return ChartValidation(json.loads(response.text))
+        return ChartValidation(response.json())
 
     def validate_draft_version(self, key):
         response = self.http_client.url("/charts/{key}/version/draft/actions/validate", key=key).post()
-        return ChartValidation(json.loads(response.text))
+        return ChartValidation(response.json())
 
     def list_expand_params(self, expand_events, expand_validation, expand_venue_type, expand_zones):
         result = []
