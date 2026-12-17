@@ -114,7 +114,7 @@ class Request:
                     return SeatsioResponse(self, response)
                 outcome_is_unknown = self.outcome_is_unknown_after(response, outcome_is_unknown)
                 failure = SeatsioException.from_response(self, response)
-                if not self.should_retry(response):
+                if not self.should_retry(response) or self.could_run_a_write_that_may_have_run_again(response, outcome_is_unknown):
                     raise self.with_outcome(failure, outcome_is_unknown)
                 retry_after = retry_after_seconds(response)
                 server_was_not_ready = self.server_was_not_ready(response)
@@ -166,6 +166,9 @@ class Request:
         if response.status_code < 500:
             return False
         return not self.is_write or key_status(response) == "executed"
+
+    def could_run_a_write_that_may_have_run_again(self, response, outcome_is_unknown):
+        return self.is_write and outcome_is_unknown and key_was_ignored(response)
 
     def should_retry_failure(self, cause):
         return is_never_sent(cause) or (not self.is_write and is_lost_response(cause) and not is_client_read_timeout(cause))
@@ -268,8 +271,12 @@ def key_status(response):
     return response.headers.get("Idempotency-Key-Status", "").strip().lower()
 
 
+def key_was_ignored(response):
+    return key_status(response) == "ignored"
+
+
 def key_was_handled(response):
-    return key_status(response) not in ("", "ignored")
+    return key_status(response) != "" and not key_was_ignored(response)
 
 
 def is_key_in_use(response):

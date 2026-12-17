@@ -620,6 +620,21 @@ class RetryTest(unittest.TestCase):
 
         assert_that(raised.exception.outcome_is_unknown).is_true()
 
+    @parameterized.expand([
+        ("rate limited", respond(429, headers={"Idempotency-Key-Status": "ignored"})),
+        ("key in use", respond_error(409, "IDEMPOTENCY_KEY_IN_USE", headers={"Idempotency-Key-Status": " Ignored "})),
+    ])
+    def test_a_write_with_an_unknown_outcome_is_not_retried_once_the_key_is_ignored(self, _, ignored_reply):
+        self.server.enqueue(executed_server_error())
+        self.server.enqueue(ignored_reply)
+        self.server.enqueue(respond(200))
+
+        with self.assertRaises(SeatsioException) as raised:
+            self.client().url("/x").post({})
+
+        assert_that(len(self.server.requests)).is_equal_to(2)
+        assert_that(raised.exception.outcome_is_unknown).is_true()
+
     def test_a_client_error_from_a_server_that_ignored_the_key_keeps_the_outcome_unknown(self):
         self.server.enqueue(executed_server_error())
         self.server.enqueue(respond_error(400, "INVALID_REQUEST", headers={"Idempotency-Key-Status": "ignored"}))
