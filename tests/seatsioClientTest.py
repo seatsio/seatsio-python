@@ -26,10 +26,18 @@ class SeatsioClientTest(unittest.TestCase):
     def newClient(self, secret_key):
         return seatsio.Client(Region(self.base_url()), secret_key)
 
-    def create_test_company(self, price_modifiers_enabled=False):
+    def use_test_company_with_idempotency_enabled(self):
+        self.use_test_company(self.create_test_company(idempotency_enabled=True))
+
+    def create_test_company(self, price_modifiers_enabled=False, idempotency_enabled=False):
+        settings = {}
+        if price_modifiers_enabled:
+            settings["priceModifiersEnabled"] = True
+        if idempotency_enabled:
+            settings["idempotencyEnabled"] = True
         response = requests.post(
             url=self.base_url() + "/system/private/create-test-company",
-            json={"priceModifiersEnabled": True} if price_modifiers_enabled else None,
+            json=settings or None,
             auth=(self.system_api_secret(), '')
         )
         if response.ok:

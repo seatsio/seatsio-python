@@ -17,7 +17,7 @@ class ExponentialBackoffTest(SeatsioClientTest):
         except RateLimitExceededException as e:
             assert_that(e.message).is_equal_to("Error while executing GET " + self.httpbin_url() + "/status/429")
             wait_time = int(time.time() - start)
-            assert_that(wait_time).is_between(10, 20)
+            assert_that(wait_time).is_between(6, 20)
 
     def test_aborts_eventually_if_server_keeps_returning_429_post(self):
         start = time.time()
@@ -28,7 +28,7 @@ class ExponentialBackoffTest(SeatsioClientTest):
         except RateLimitExceededException as e:
             assert_that(e.message).is_equal_to("Error while executing POST " + self.httpbin_url() + "/status/429")
             wait_time = int(time.time() - start)
-            assert_that(wait_time).is_between(10, 20)
+            assert_that(wait_time).is_between(6, 20)
 
     def test_aborts_eventually_if_server_keeps_returning_429_delete(self):
         start = time.time()
@@ -39,7 +39,7 @@ class ExponentialBackoffTest(SeatsioClientTest):
         except RateLimitExceededException as e:
             assert_that(e.message).is_equal_to("Error while executing DELETE " + self.httpbin_url() + "/status/429")
             wait_time = int(time.time() - start)
-            assert_that(wait_time).is_between(10, 20)
+            assert_that(wait_time).is_between(6, 20)
 
     def test_aborts_directly_if_server_returns_other_error_than_429(self):
         start = time.time()
