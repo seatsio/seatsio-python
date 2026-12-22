@@ -468,6 +468,20 @@ class RetryTest(unittest.TestCase):
 
         assert_that(len(self.server.requests)).is_equal_to(2)
 
+    @parameterized.expand([
+        ("rate limited", respond(429)),
+        ("key in use", respond_error(409, "IDEMPOTENCY_KEY_IN_USE")),
+    ])
+    def test_a_max_retries_above_5_is_clamped_to_5(self, _, busy):
+        for _ in range(7):
+            self.server.enqueue(busy)
+        self.server.enqueue(respond_json(200, {}))
+
+        with self.assertRaises(SeatsioException):
+            self.client(max_retries=100).url("/x").post({})
+
+        assert_that(len(self.server.requests)).is_equal_to(6)
+
     def test_retries_after_rate_limiting_do_not_use_up_the_retries_after_other_failures(self):
         self.server.enqueue(respond(429))
         self.server.enqueue(respond(429))
@@ -511,24 +525,6 @@ class RetryTest(unittest.TestCase):
             client.url("/x").post({})
 
         assert_that(self.clock.sleeps).is_equal_to([])
-
-    def test_no_retry_starts_more_than_5_minutes_after_the_call_started(self):
-        attempt_starts = []
-
-        def slow_server_error(conn, request):
-            attempt_starts.append(self.clock.now())
-            self.clock.time += 100
-            respond(500)(conn, request)
-
-        for _ in range(5):
-            self.server.enqueue(slow_server_error)
-
-        with self.assertRaises(SeatsioException):
-            self.client(max_retries=100).url("/x").get()
-
-        assert_that(len(attempt_starts)).is_equal_to(3)
-        assert_that(attempt_starts[-1] <= 300).is_true()
-        assert_that(len(self.clock.sleeps)).is_equal_to(2)
 
     @parameterized.expand([("30", 30, 60), ("25", 25, 50)])
     def test_the_waits_of_one_call_add_up_to_at_most_60_seconds(self, _, retry_after, expected_total_wait):
@@ -787,14 +783,4 @@ class RetryTest(unittest.TestCase):
                 self.client(max_retries=1).url("/x").post({})
 
         assert_that(len(self.clock.sleeps)).is_equal_to(1)
-        assert_that(raised.exception.outcome_is_unknown).is_true()
-
-    def test_no_attempt_is_sent_when_the_deadline_passed_during_the_wait(self):
-        self.clock.on_sleep = lambda: setattr(self.clock, "time", self.clock.time + 400)
-        self.server.enqueue(executed_server_error())
-
-        with self.assertRaises(SeatsioException) as raised:
-            self.client().url("/x").post({})
-
-        assert_that(len(self.server.requests)).is_equal_to(1)
         assert_that(raised.exception.outcome_is_unknown).is_true()
